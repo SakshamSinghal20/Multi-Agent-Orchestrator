@@ -1,1 +1,1 @@
-"""Multi-Agent Task Orchestrator."""
+"""Multi-Agent Task Orchestrator: the common run pipeline."""

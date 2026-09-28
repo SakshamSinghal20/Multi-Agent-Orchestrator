@@ -1,39 +1,17 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: orchestrator
       POSTGRES_USER: orchestrator
       POSTGRES_PASSWORD: local-dev-only
+    ports:
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U orchestrator"]
       interval: 3s
       retries: 10
-  api:
-    build: .
-    environment:
-      DATABASE_URL: postgresql+psycopg://orchestrator:local-dev-only@postgres:5432/orchestrator
-      EMBEDDED_WORKER: "false"
-      DELIVERY_MODE: demo
-    ports:
-      - "127.0.0.1:8000:8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
-      interval: 3s
-      retries: 10
-  worker:
-    build: .
-    command: ["python", "-m", "app.worker"]
-    environment:
-      DATABASE_URL: postgresql+psycopg://orchestrator:local-dev-only@postgres:5432/orchestrator
-      DELIVERY_MODE: demo
-    depends_on:
-      api:
-        condition: service_healthy
 volumes:
   postgres_data:

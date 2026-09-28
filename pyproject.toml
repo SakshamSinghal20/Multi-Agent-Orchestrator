@@ -5,19 +5,23 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "multi-agent-task-orchestrator"
 version = "0.1.0"
-description = "A small, working orchestration slice with plan review and approval-bound delivery"
-requires-python = ">=3.11"
+description = "Common orchestration pipeline: goal -> plan -> confirm -> dispatch"
+requires-python = ">=3.12"
 dependencies = [
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.34,<1",
   "sqlalchemy>=2.0,<3",
   "psycopg[binary]>=3.2,<4",
-  "httpx>=0.28,<1",
-  "beautifulsoup4>=4.12,<5",
+  "alembic>=1.14,<2",
+  "pydantic>=2.9,<3",
+  "langgraph>=0.4",
+  "langgraph-checkpoint-postgres>=2.0",
+  "langchain>=0.3",
+  "langchain-ollama>=0.3",
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<9"]
+test = ["pytest>=8", "httpx>=0.28"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
