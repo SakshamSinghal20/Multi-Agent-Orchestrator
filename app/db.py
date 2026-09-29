@@ -18,6 +18,8 @@ class Base(DeclarativeBase):
 # The schema itself is owned by Alembic (migrations/). These classes only map it.
 class Run(Base):
     __tablename__ = "runs"
+    # Fetch server-set columns (id, timestamps) via RETURNING, so they're readable right after commit.
+    __mapper_args__ = {"eager_defaults": True}
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     owner: Mapped[str] = mapped_column(Text)

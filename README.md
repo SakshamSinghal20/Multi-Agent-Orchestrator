@@ -20,8 +20,18 @@ alembic upgrade head            # creates/updates the tables
 
 ```bash
 uvicorn app.main:app --reload
-curl http://127.0.0.1:8000/health
 ```
+
+Open http://127.0.0.1:8000, type a goal and submit. The page shows the run and its activity. API docs are at `/docs`.
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/v1/runs` `{"goal": "..."}` | Creates a run (goal: 10–2000 chars) → 201, status `CREATED` |
+| `GET /api/v1/runs/{id}` | Current state of a run |
+| `GET /api/v1/runs/{id}/events?after_sequence=N` | The run's audit events after sequence N |
+| `GET /health` | Checks the database connection |
+
+Errors always look like `{"error": {"code", "message", "request_id", "details"}}`, and every response has an `X-Request-ID` header.
 
 ## Test
 
@@ -37,3 +47,5 @@ pytest
 - `audit_events`: the append-only history. A database trigger refuses UPDATE, DELETE and TRUNCATE.
 
 Schema changes go through a new Alembic migration in `migrations/versions/`.
+
+To browse the data (TablePlus, psql, etc.): host `127.0.0.1`, port **5433** (not 5432, so it doesn't clash with a locally installed Postgres), user `orchestrator`, password `local-dev-only`, database `orchestrator`.

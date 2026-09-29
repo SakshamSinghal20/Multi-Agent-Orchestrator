@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchestrator</title>
+<style>
+  :root { --fg: #1a1d21; --muted: #5b6470; --line: #d9dde3; --bg: #fff; --panel: #f6f7f9; --accent: #1f5fbf; --bad: #b3261e; --good: #1e6b3a; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e8eaed; --muted: #a0a7b1; --line: #3a3f46; --bg: #16181b; --panel: #1e2125; --accent: #7fb0ff; --bad: #ff8a80; --good: #7ed69a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 32px 0 8px; }
+  .muted { color: var(--muted); }
+  label { display: block; font-weight: 600; margin: 24px 0 6px; }
+  textarea { width: 100%; min-height: 120px; padding: 10px 12px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
+  textarea[aria-invalid="true"] { border-color: var(--bad); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  button { margin-top: 10px; padding: 8px 16px; font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 6px; cursor: pointer; }
+  @media (prefers-color-scheme: dark) { button { color: #0b1b33; } }
+  button:disabled { opacity: .6; cursor: progress; }
+  .error { color: var(--bad); margin: 6px 0 0; min-height: 1.5em; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+  dt { color: var(--muted); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
+  .status { font-weight: 700; letter-spacing: .02em; }
+  .status.failed { color: var(--bad); }
+  .status.done { color: var(--good); }
+  ol.events { list-style: none; padding: 0; margin: 0; }
+  ol.events li { border-top: 1px solid var(--line); padding: 8px 0; }
+  ol.events li:first-child { border-top: 0; }
+  details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+  pre { margin: 6px 0 0; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; font-size: 12px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Multi-Agent Task Orchestrator</h1>
+  <p class="muted">Describe a goal. The system plans it, you confirm the plan, then it runs.</p>
+
+  <form id="goal-form" novalidate>
+    <label for="goal">Goal</label>
+    <textarea id="goal" name="goal" maxlength="2000" required aria-describedby="goal-help goal-error"
+      placeholder="e.g. Echo 'hello', then echo 'world'."></textarea>
+    <div id="goal-help" class="muted">10–2000 characters.</div>
+    <p id="goal-error" class="error" role="alert"></p>
+    <button id="submit" type="submit">Submit goal</button>
+  </form>
+
+  <section id="run" hidden aria-labelledby="run-heading">
+    <h2 id="run-heading">Run</h2>
+    <div class="panel">
+      <dl>
+        <dt>Status</dt><dd><span id="run-status" class="status" aria-live="polite"></span></dd>
+        <dt>Run ID</dt><dd><code id="run-id"></code></dd>
+        <dt>Version</dt><dd id="run-version"></dd>
+        <dt>Goal</dt><dd id="run-goal"></dd>
+        <dt>Created</dt><dd id="run-created"></dd>
+      </dl>
+      <p id="run-error" class="error" hidden></p>
+      <p id="conn" class="muted" hidden>Connection lost. Retrying…</p>
+    </div>
+
+    <h2>Activity</h2>
+    <div class="panel"><ol id="events" class="events"></ol></div>
+  </section>
+</main>
+
+<script>
+const FINAL = new Set(["COMPLETED", "PLANNING_FAILED", "EXECUTION_FAILED", "REJECTED", "ABORTED"]);
+const $ = (id) => document.getElementById(id);
+let runId = null, lastSequence = 0, timer = null;
+
+async function api(path, options = {}) {
+  const res = await fetch(`/api/v1${path}`, { headers: { "Content-Type": "application/json" }, ...options });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(body.error?.message || `Request failed (${res.status})`), { status: res.status });
+  return body;
+}
+
+const time = (iso) => new Date(iso).toLocaleTimeString();
+
+$("goal-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const goal = $("goal").value;
+  $("goal-error").textContent = "";
+  $("goal").removeAttribute("aria-invalid");
+  $("submit").disabled = true;
+  try {
+    const run = await api("/runs", { method: "POST", body: JSON.stringify({ goal }) });
+    history.replaceState(null, "", `?run=${run.id}`);
+    watch(run.id);
+  } catch (err) {
+    $("goal-error").textContent = err.message.replace(/^goal: /, "");
+    $("goal").setAttribute("aria-invalid", "true");
+    $("goal").focus();
+  } finally {
+    $("submit").disabled = false;
+  }
+});
+
+function watch(id) {
+  clearTimeout(timer);
+  runId = id;
+  lastSequence = 0;
+  $("events").replaceChildren();
+  $("run").hidden = false;
+  poll();
+}
+
+async function poll() {
+  const id = runId;
+  try {
+    const [run, events] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after_sequence=${lastSequence}`)]);
+    if (id !== runId) return;  // a newer run was started meanwhile
+    $("conn").hidden = true;
+    renderRun(run);
+    events.forEach(renderEvent);
+    if (FINAL.has(run.status)) return;
+  } catch (err) {
+    if (err.status === 404 || err.status === 422) { $("run-status").textContent = "NOT FOUND"; return; }
+    $("conn").hidden = false;
+  }
+  timer = setTimeout(poll, 1500);
+}
+
+function renderRun(run) {
+  const status = $("run-status");
+  status.textContent = run.status;
+  status.className = "status" + (run.status.endsWith("FAILED") || run.status === "REJECTED" || run.status === "ABORTED" ? " failed" : run.status === "COMPLETED" ? " done" : "");
+  $("run-id").textContent = run.id;
+  $("run-version").textContent = run.state_version;
+  $("run-goal").textContent = run.goal;
+  $("run-created").textContent = new Date(run.created_at).toLocaleString();
+  $("run-error").hidden = !run.error;
+  $("run-error").textContent = run.error || "";
+}
+
+function renderEvent(event) {
+  lastSequence = Math.max(lastSequence, event.sequence);
+  const li = document.createElement("li");
+  const line = document.createElement("div");
+  line.innerHTML = "<strong></strong> <span class='muted'></span>";
+  line.children[0].textContent = event.event_type;
+  line.children[1].textContent = `#${event.sequence} · ${event.actor} · ${time(event.occurred_at)}`;
+  const details = document.createElement("details");
+  details.innerHTML = "<summary>Details</summary><pre></pre>";
+  details.querySelector("pre").textContent = JSON.stringify(event.payload, null, 2);
+  li.append(line, details);
+  $("events").append(li);
+}
+
+const initial = new URLSearchParams(location.search).get("run");
+if (initial) watch(initial);
+</script>
+</body>
+</html>

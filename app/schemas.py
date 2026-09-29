@@ -1,4 +1,9 @@
+import uuid
+from datetime import datetime
 from enum import StrEnum
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 
 class RunStatus(StrEnum):
@@ -27,3 +32,34 @@ TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
     S.REJECTED: frozenset(),
     S.ABORTED: frozenset(),
 }
+
+
+# --- API bodies ---
+
+class RunCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)]
+
+
+class RunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    goal: str
+    owner: str
+    status: RunStatus
+    state_version: int
+    error: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class EventOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    sequence: int
+    event_type: str
+    actor: str
+    payload: dict
+    occurred_at: datetime

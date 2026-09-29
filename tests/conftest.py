@@ -6,9 +6,9 @@ from sqlalchemy.engine import make_url
 # Tests get their own database, dropped and rebuilt from the migrations on every run.
 # DATABASE_URL is forced to it before any app module is imported, so tests never touch the dev database.
 TEST_URL = make_url(os.environ.get(
-    "TEST_DATABASE_URL", "postgresql+psycopg://orchestrator:local-dev-only@127.0.0.1:5432/orchestrator_test"
+    "TEST_DATABASE_URL", "postgresql+psycopg://orchestrator:local-dev-only@127.0.0.1:5433/orchestrator_test"
 ))
-assert TEST_URL.database.endswith("_test"), "Refusing to drop a database whose name does not end in _test"
+assert TEST_URL.database and TEST_URL.database.endswith("_test"), "Refusing to drop a database whose name does not end in _test"
 os.environ["DATABASE_URL"] = TEST_URL.render_as_string(hide_password=False)
 
 import pytest  # noqa: E402
