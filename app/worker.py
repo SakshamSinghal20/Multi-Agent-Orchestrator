@@ -1,24 +1,21 @@
-"""A single polling worker. Run with `python -m app.worker`."""
+"""Leases runs that need work and drives them through the graph. Run with: python -m app.worker"""
 
 import logging
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import or_, select
 from langgraph.types import Command
+from sqlalchemy import or_, select
 
-from app.db import Approval, Run, SessionLocal, Step
+from app.db import Run, SessionLocal
 from app.graph import build_graph, open_checkpointer
-from app.runs import append_event, transition
 from app.schemas import RunStatus
-from app.tools import TOOLS, Call
 
 log = logging.getLogger(__name__)
+# ponytail: fixed lease, no heartbeat. A run whose steps take longer than this can be picked up twice;
+# the lease check before every write and the tools' idempotency keys keep that safe. Add a heartbeat if runs get long.
 LEASE_SECONDS = 360
-# ponytail: failed tool calls retry on the next ticks with no backoff; add backoff when real external tools arrive.
-MAX_ATTEMPTS = 3
-WORKER_ID = f"worker-{uuid.uuid4()}"
 
 
 def utcnow() -> datetime:
@@ -31,11 +28,13 @@ class Worker:
         self.graph = graph
 
     def claim(self, target_run_id: uuid.UUID | None = None) -> uuid.UUID | None:
+        """Lease the run that has waited longest. CREATED/PLANNING need planning; EXECUTING means the operator
+        confirmed or approved (or a worker died mid-run). PLAN_READY and AWAITING_APPROVAL wait for the operator."""
         with SessionLocal() as db:
             now = utcnow()
             filters = [
-                Run.status.in_(("CREATED", "PLANNING", "EXECUTING")),
-                or_(Run.lease_expires_at.is_(None), Run.lease_expires_at < now),
+                Run.status.in_((RunStatus.CREATED, RunStatus.PLANNING, RunStatus.EXECUTING)),
+                or_(Run.lease_until.is_(None), Run.lease_until < now),
             ]
             if target_run_id is not None:
                 filters.append(Run.id == target_run_id)
@@ -46,7 +45,7 @@ class Worker:
             if run is None:
                 return None
             run.lease_owner = self.worker_id
-            run.lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
+            run.lease_until = now + timedelta(seconds=LEASE_SECONDS)
             run_id = run.id
             db.commit()
             return run_id
@@ -56,7 +55,7 @@ class Worker:
             run = db.get(Run, run_id)
             if run and run.lease_owner == self.worker_id:
                 run.lease_owner = None
-                run.lease_expires_at = None
+                run.lease_until = None
                 db.commit()
 
     def tick(self, target_run_id: uuid.UUID | None = None) -> bool:
@@ -78,126 +77,30 @@ class Worker:
             if run is None or run.lease_owner != self.worker_id:
                 return
             status = RunStatus(run.status)
-        if status in (RunStatus.CREATED, RunStatus.PLANNING):
-            self.run_graph(run_id, resume=False)
-        elif status == RunStatus.EXECUTING:
-            self.run_graph(run_id, resume=True)
-            self.execute_next(run_id)
-
-    def run_graph(self, run_id: uuid.UUID, *, resume: bool) -> None:
-        def invoke(graph):
-            config = {"configurable": {"thread_id": str(run_id)}}
-            if resume:
-                snapshot = graph.get_state(config)
-                if "plan_review" in snapshot.next:
-                    graph.invoke(Command(resume=True), config)
-                elif snapshot.next:
-                    # Recover a checkpoint interrupted after the plan DB transaction.
-                    graph.invoke(None, config)
-            else:
-                graph.invoke({"run_id": str(run_id), "worker_id": self.worker_id}, config)
-
         if self.graph is not None:
-            invoke(self.graph)
+            self.run_graph(self.graph, run_id, status)
         else:
             with open_checkpointer() as checkpointer:
-                checkpointer.setup()
-                invoke(build_graph(checkpointer))
+                self.run_graph(build_graph(checkpointer), run_id, status)
 
-    @staticmethod
-    def next_step(db, run_id: uuid.UUID) -> Step | None:
-        return db.execute(select(Step).where(Step.run_id == run_id, Step.status == "PENDING")
-                          .order_by(Step.position).limit(1)).scalar_one_or_none()
-
-    def execute_next(self, run_id: uuid.UUID) -> None:
-        with SessionLocal() as db:
-            run = db.get(Run, run_id)
-            if run is None or run.status != RunStatus.EXECUTING or run.lease_owner != self.worker_id:
-                return
-            step = self.next_step(db, run_id)
-            if step is None:
-                transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
-                           event_type="RUN_COMPLETED", actor="worker")
-                return
-            tool = TOOLS.get(step.tool)
-            if tool is None:
-                transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
-                           event_type="EXECUTION_FAILED", actor="worker", error=f"Unknown tool {step.tool}")
-                return
-            if tool.requires_approval:
-                approval = db.execute(select(Approval).where(Approval.step_id == step.id)).scalar_one_or_none()
-                if approval is None:
-                    approval = Approval(run_id=run_id, step_id=step.id, payload=step.arguments, status="PENDING")
-                    db.add(approval)
-                    db.flush()
-                    transition(db, run_id, RunStatus.AWAITING_APPROVAL, expected_version=run.state_version,
-                               event_type="APPROVAL_REQUESTED", actor="worker",
-                               payload={"approval_id": str(approval.id)}, commit=False)
-                    db.commit()
-                    return
-                if approval.status != "APPROVED":
-                    return
-            step_id, arguments = step.id, step.arguments
-
-        # The tool runs outside any transaction. Its Call carries the step id as the idempotency key.
-        try:
-            args = tool.args_model.model_validate(arguments)
-            result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id))).model_dump()
-        except Exception as exc:
-            self.record_failure(run_id, step_id, exc)
+    def run_graph(self, graph, run_id: uuid.UUID, status: RunStatus) -> None:
+        config = {"configurable": {"thread_id": str(run_id), "worker_id": self.worker_id}}
+        if status in (RunStatus.CREATED, RunStatus.PLANNING):
+            graph.invoke({"run_id": str(run_id)}, config)
             return
-
-        with SessionLocal() as db:
-            run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
-            if run.status != RunStatus.EXECUTING or run.lease_owner != self.worker_id:
-                return
-            step = db.get(Step, step_id)
-            step.status, step.result, step.error = "COMPLETED", result, None
-            step.attempts += 1
-            append_event(db, run_id, "STEP_COMPLETED", "worker", {"step_id": str(step_id), "result": result})
-            if self.next_step(db, run_id) is None:
-                transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
-                           event_type="RUN_COMPLETED", actor="worker", commit=False)
-            db.commit()
-
-    def record_failure(self, run_id: uuid.UUID, step_id: uuid.UUID, exc: Exception) -> None:
-        with SessionLocal() as db:
-            run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
-            step = db.get(Step, step_id)
-            step.attempts += 1
-            step.error = f"{type(exc).__name__}: {exc}"[:500]
-            append_event(db, run_id, "STEP_FAILED", "worker",
-                         {"step_id": str(step_id), "attempt": step.attempts, "error": step.error})
-            if step.attempts >= MAX_ATTEMPTS:
-                step.status = "FAILED"
-                transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
-                           event_type="EXECUTION_FAILED", actor="worker", error=step.error, commit=False)
-            db.commit()
-
-
-def claim(db) -> uuid.UUID | None:
-    """Compatibility entry point for the upstream worker's planning lease API."""
-    return Worker(WORKER_ID).claim()
-
-
-def process(graph, run_id: uuid.UUID) -> None:
-    worker = Worker(WORKER_ID, graph)
-    with SessionLocal() as db:
-        run = db.get(Run, run_id)
-        already_claimed = run is not None and run.lease_owner == WORKER_ID
-    if already_claimed:
-        try:
-            worker.process(run_id)
-        finally:
-            worker.release(run_id)
-    else:
-        worker.tick(run_id)
+        snapshot = graph.get_state(config)
+        if snapshot.interrupts:
+            graph.invoke(Command(resume=True), config)  # the decision itself is in runs.status
+        elif snapshot.next:
+            graph.invoke(None, config)  # a worker died mid-run: continue from the last checkpoint
+        else:
+            log.warning("Run %s is %s but its graph has nothing left to run", run_id, status)
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     with open_checkpointer() as checkpointer:
-        checkpointer.setup()
+        checkpointer.setup()  # creates/updates LangGraph's checkpoint tables; idempotent
         worker = Worker(graph=build_graph(checkpointer))
         log.info("Worker %s started", worker.worker_id)
         while True:

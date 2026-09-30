@@ -1,5 +1,4 @@
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 
 import ollama
@@ -13,9 +12,9 @@ from sqlalchemy.orm import selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
-from app.db import Approval, AuditEvent, Decision, Plan, Run, SessionLocal, engine
+from app.db import AuditEvent, Plan, Run, SessionLocal, Step, engine
 from app.runs import create_run, transition
-from app.schemas import ApprovalOut, DecisionIn, EventOut, PlanOut, RunCreate, RunOut, RunStatus
+from app.schemas import DecisionIn, EventOut, PlanOut, RunCreate, RunOut, RunStatus
 
 WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 
@@ -137,47 +136,29 @@ def locked_run(db: Session, run_id: uuid.UUID) -> Run:
     return run
 
 
+# The operator's two pauses: (status, decision) -> (new status, audit event).
+DECISIONS = {
+    (RunStatus.PLAN_READY, "confirm"): (RunStatus.EXECUTING, "PLAN_CONFIRMED"),
+    (RunStatus.PLAN_READY, "reject"): (RunStatus.REJECTED, "PLAN_REJECTED"),
+    (RunStatus.AWAITING_APPROVAL, "approve"): (RunStatus.EXECUTING, "STEP_APPROVED"),
+    (RunStatus.AWAITING_APPROVAL, "reject"): (RunStatus.REJECTED, "STEP_REJECTED"),
+}
+
+
 @app.post("/api/v1/runs/{run_id}/decision", response_model=RunOut)
-def plan_decision(run_id: uuid.UUID, body: DecisionIn, db: Session = Depends(get_db)):
-    if body.decision not in ("confirm", "reject"):
-        raise HTTPException(status_code=422, detail="Plan decision must be confirm or reject")
+def decide(run_id: uuid.UUID, body: DecisionIn, db: Session = Depends(get_db)):
+    """Confirm/reject the plan, or approve/reject the step waiting for approval. The worker resumes the graph."""
     run = locked_run(db, run_id)
-    if run.status != RunStatus.PLAN_READY or run.state_version != body.expected_version:
-        raise HTTPException(status_code=409, detail="Plan decision is stale or unavailable")
-    target = RunStatus.EXECUTING if body.decision == "confirm" else RunStatus.REJECTED
-    db.add(Decision(run_id=run_id, kind="plan", value=body.decision, state_version=run.state_version + 1))
+    move = DECISIONS.get((RunStatus(run.status), body.decision))
+    if move is None or run.state_version != body.expected_version:
+        raise HTTPException(status_code=409, detail=f"Decision {body.decision!r} is stale or not allowed while {run.status}")
+    target, event_type = move
+    payload = {}
+    if run.status == RunStatus.AWAITING_APPROVAL:
+        step = db.execute(select(Step).where(Step.run_id == run_id, Step.status == "AWAITING_APPROVAL")).scalar_one()
+        payload = {"step_id": str(step.id)}
+        if target == RunStatus.REJECTED:
+            step.status = "REJECTED"
     transition(db, run_id, target, expected_version=run.state_version,
-               event_type="PLAN_CONFIRMED" if body.decision == "confirm" else "PLAN_REJECTED",
-               actor="operator", commit=False)
-    db.commit()
-    return run
-
-
-@app.get("/api/v1/runs/{run_id}/approvals", response_model=list[ApprovalOut])
-def get_approvals(run_id: uuid.UUID, db: Session = Depends(get_db)):
-    run_or_404(db, run_id)
-    return db.execute(select(Approval).where(Approval.run_id == run_id)
-                      .order_by(Approval.created_at)).scalars().all()
-
-
-@app.post("/api/v1/runs/{run_id}/approvals/{approval_id}/decision", response_model=RunOut)
-def approval_decision(run_id: uuid.UUID, approval_id: uuid.UUID, body: DecisionIn,
-                      db: Session = Depends(get_db)):
-    if body.decision not in ("approve", "reject"):
-        raise HTTPException(status_code=422, detail="Approval decision must be approve or reject")
-    run = locked_run(db, run_id)
-    approval = db.execute(select(Approval).where(Approval.id == approval_id,
-                                                  Approval.run_id == run_id).with_for_update()).scalar_one_or_none()
-    if approval is None:
-        raise HTTPException(status_code=404, detail="Approval not found")
-    if run.status != RunStatus.AWAITING_APPROVAL or approval.status != "PENDING" or run.state_version != body.expected_version:
-        raise HTTPException(status_code=409, detail="Approval decision is stale or unavailable")
-    approval.status = "APPROVED" if body.decision == "approve" else "REJECTED"
-    approval.decided_at = datetime.now(timezone.utc)
-    target = RunStatus.EXECUTING if body.decision == "approve" else RunStatus.REJECTED
-    db.add(Decision(run_id=run_id, kind="approval", value=body.decision, state_version=run.state_version + 1))
-    transition(db, run_id, target, expected_version=run.state_version,
-               event_type="SEND_APPROVED" if body.decision == "approve" else "SEND_REJECTED",
-               actor="operator", payload={"approval_id": str(approval_id)}, commit=False)
-    db.commit()
+               event_type=event_type, actor="operator", payload=payload)
     return run

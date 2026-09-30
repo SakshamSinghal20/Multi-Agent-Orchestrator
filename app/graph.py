@@ -1,6 +1,9 @@
-"""Checkpointed planning and operator review, followed by the durable worker dispatcher."""
+"""The LangGraph every run goes through: planner -> plan_review (pause) -> dispatch, looping one step at a time.
+A tool that requires approval pauses the run again before it runs. Both pauses are interrupt()s; the API applies
+the operator's decision to runs.status, and the worker resumes the graph."""
 
 import json
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -8,6 +11,7 @@ from typing import TypedDict
 
 from langchain.chat_models import init_chat_model
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
@@ -17,16 +21,19 @@ from sqlalchemy.engine import make_url
 
 from app.config import settings
 from app.db import Plan as SavedPlan, Run, SessionLocal, Step
-from app.runs import transition
+from app.runs import append_event, transition
 from app.schemas import Plan, RunStatus
-from app.tools import TOOLS
+from app.tools import TOOLS, Call
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
+# ponytail: a failing tool is retried in-process with a short backoff; a longer outage fails the run.
+# Move to durable scheduled retries if real external tools need them.
+MAX_ATTEMPTS = 3
+RETRY_DELAY_SECONDS = 1.0
 
 
 class State(TypedDict, total=False):
     run_id: str
-    worker_id: str
     status: str
 
 
@@ -78,9 +85,20 @@ def validate(plan: Plan) -> list[str]:
     return errors
 
 
-def planner(state: State) -> State:
+# --- nodes. The worker passes its id in config["configurable"]["worker_id"]; nodes only write while it holds the lease.
+
+def holds_lease(run: Run, worker_id: str) -> bool:
+    return run.lease_owner == worker_id and run.lease_until is not None and run.lease_until > datetime.now(timezone.utc)
+
+
+def current_status(run_id: uuid.UUID) -> str:
+    with SessionLocal() as db:
+        return db.get(Run, run_id).status
+
+
+def planner(state: State, config: RunnableConfig) -> State:
     run_id = uuid.UUID(state["run_id"])
-    owner = state.get("worker_id")
+    owner = config["configurable"]["worker_id"]
     with SessionLocal() as db:
         run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
         if run.status not in (RunStatus.CREATED, RunStatus.PLANNING) or run.lease_owner != owner:
@@ -100,9 +118,7 @@ def planner(state: State) -> State:
 
     with SessionLocal() as db:
         run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
-        if (run.status != RunStatus.PLANNING or run.state_version != expected_version
-                or run.lease_owner != owner or not run.lease_until
-                or run.lease_until <= datetime.now(timezone.utc)):
+        if run.status != RunStatus.PLANNING or run.state_version != expected_version or not holds_lease(run, owner):
             return {"status": run.status}
         if errors:
             transition(db, run_id, RunStatus.PLANNING_FAILED, expected_version=expected_version,
@@ -125,17 +141,97 @@ def planner(state: State) -> State:
 
 
 def plan_review(state: State) -> State:
-    interrupt({"run_id": state["run_id"]})
-    return {"status": RunStatus.EXECUTING.value}
+    interrupt({"pause": "plan_review", "run_id": state["run_id"]})
+    # Resumed: the API already moved the run to EXECUTING (confirmed) or REJECTED.
+    return {"status": current_status(uuid.UUID(state["run_id"]))}
+
+
+def next_step(db, run_id: uuid.UUID) -> Step | None:
+    return db.execute(select(Step).where(Step.run_id == run_id, Step.status.in_(("PENDING", "AWAITING_APPROVAL")))
+                      .order_by(Step.position).limit(1)).scalar_one_or_none()
+
+
+def dispatch(state: State, config: RunnableConfig) -> State:
+    """Runs the next step. Re-runs from the top when resumed after an approval, so everything before interrupt()
+    is idempotent, and the tool gets the step id as its idempotency key in case a crash repeats the call."""
+    run_id = uuid.UUID(state["run_id"])
+    owner = config["configurable"]["worker_id"]
+    with SessionLocal() as db:
+        run = db.get(Run, run_id)
+        if run.status not in (RunStatus.EXECUTING, RunStatus.AWAITING_APPROVAL) or not holds_lease(run, owner):
+            return {"status": run.status}
+        step = next_step(db, run_id)
+        if step is None:
+            run = transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
+                             event_type="RUN_COMPLETED", actor="worker")
+            return {"status": run.status}
+        tool = TOOLS.get(step.tool)
+        if tool is None:
+            run = transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
+                             event_type="EXECUTION_FAILED", actor="worker", error=f"Unknown tool {step.tool}")
+            return {"status": run.status}
+        if tool.requires_approval and step.status == "PENDING":
+            step.status = "AWAITING_APPROVAL"
+            transition(db, run_id, RunStatus.AWAITING_APPROVAL, expected_version=run.state_version,
+                       event_type="APPROVAL_REQUESTED", actor="worker",
+                       payload={"step_id": str(step.id), "tool": step.tool, "args": step.arguments}, commit=False)
+            db.commit()
+        step_id, arguments = step.id, step.arguments
+
+    if tool.requires_approval:
+        interrupt({"pause": "approval", "step_id": str(step_id)})
+        # Resumed: the API already moved the run to EXECUTING (approved) or REJECTED.
+        status = current_status(run_id)
+        if status != RunStatus.EXECUTING:
+            return {"status": status}
+
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            args = tool.args_model.model_validate(arguments)
+            result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id)))
+            return record_step(run_id, step_id, owner, attempt, result=result.model_dump())
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"[:500]
+            status = record_step(run_id, step_id, owner, attempt, error=error)["status"]
+            if status != RunStatus.EXECUTING:
+                return {"status": status}
+            time.sleep(RETRY_DELAY_SECONDS * attempt)
+
+
+def record_step(run_id: uuid.UUID, step_id: uuid.UUID, owner: str, attempt: int,
+                result: dict | None = None, error: str | None = None) -> State:
+    """Saves one attempt. Success completes the step; the last failed attempt fails the step and the run."""
+    with SessionLocal() as db:
+        run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
+        if run.status != RunStatus.EXECUTING or not holds_lease(run, owner):
+            return {"status": run.status}
+        step = db.get(Step, step_id)
+        step.attempts = attempt
+        if error is None:
+            step.status, step.result, step.error = "COMPLETED", result, None
+            append_event(db, run_id, "STEP_COMPLETED", "worker", {"step_id": str(step_id), "result": result})
+        else:
+            step.error = error
+            append_event(db, run_id, "STEP_FAILED", "worker", {"step_id": str(step_id), "attempt": attempt, "error": error})
+            if attempt == MAX_ATTEMPTS:
+                step.status = "FAILED"
+                transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
+                           event_type="EXECUTION_FAILED", actor="worker", error=error, commit=False)
+        db.commit()
+        return {"status": run.status}
 
 
 def build_graph(checkpointer: PostgresSaver):
     graph = StateGraph(State)
     graph.add_node("planner", planner)
     graph.add_node("plan_review", plan_review)
+    graph.add_node("dispatch", dispatch)
     graph.add_edge(START, "planner")
     graph.add_conditional_edges("planner", lambda state: "plan_review" if state["status"] == RunStatus.PLAN_READY else END)
-    graph.add_edge("plan_review", END)
+    # EXECUTING means "keep going": after the plan is confirmed, and after each completed step.
+    keep_going = lambda state: "dispatch" if state["status"] == RunStatus.EXECUTING else END
+    graph.add_conditional_edges("plan_review", keep_going)
+    graph.add_conditional_edges("dispatch", keep_going)
     return graph.compile(checkpointer=checkpointer)
 
 

@@ -3,7 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import BigInteger, Boolean, ForeignKey, Identity, Integer, Text, create_engine, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker, synonym
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from app.config import settings
 
@@ -33,7 +33,6 @@ class Run(Base):
     lease_until: Mapped[datetime | None]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
-    lease_expires_at = synonym("lease_until")
 
 
 class AuditEvent(Base):
@@ -83,29 +82,6 @@ class Step(Base):
     result: Mapped[dict | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")
-
-
-class Decision(Base):
-    __tablename__ = "decisions"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
-    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
-    kind: Mapped[str] = mapped_column(Text)
-    value: Mapped[str] = mapped_column(Text)
-    state_version: Mapped[int] = mapped_column(Integer)
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-
-
-class Approval(Base):
-    __tablename__ = "approvals"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
-    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
-    step_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("steps.id"), unique=True)
-    payload: Mapped[dict] = mapped_column(JSONB)
-    status: Mapped[str] = mapped_column(Text)
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
-    decided_at: Mapped[datetime | None] = mapped_column()
 
 
 class InboxDelivery(Base):

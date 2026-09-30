@@ -2,14 +2,16 @@ import uuid
 from dataclasses import replace
 from datetime import timedelta
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app.db import Approval, AuditEvent, InboxDelivery, Plan, Run, Step
+from app import graph as graph_module
+from app.db import AuditEvent, InboxDelivery, Plan, Run, Step
 from app.main import app as api_app
 from app.schemas import Plan as PlanSchema
 from app.tools import TOOLS, Call, InboxArgs
-from app.worker import MAX_ATTEMPTS, Worker, utcnow
+from app.worker import Worker, utcnow
 
 api = TestClient(api_app)
 
@@ -24,113 +26,116 @@ def plan(goal=None):
     })
 
 
+@pytest.fixture(autouse=True)
+def fake_llm_and_no_retry_wait(monkeypatch):
+    monkeypatch.setattr(graph_module, "call_llm", plan)
+    monkeypatch.setattr(graph_module, "RETRY_DELAY_SECONDS", 0)
+
+
 def make_run(goal="Echo hello, then send hello to the local inbox"):
     response = api.post("/api/v1/runs", json={"goal": goal})
     assert response.status_code == 201, response.text
-    return response.json()
+    return uuid.UUID(response.json()["id"])
 
 
-def confirm(run_id):
-    run = api.get(f"/api/v1/runs/{run_id}").json()
-    response = api.post(f"/api/v1/runs/{run_id}/decision", json={
-        "decision": "confirm", "expected_version": run["state_version"],
-    })
-    assert response.status_code == 200, response.text
-    return response.json()
+def run_json(run_id):
+    return api.get(f"/api/v1/runs/{run_id}").json()
 
 
-def approve(run_id, approval_id):
-    run = api.get(f"/api/v1/runs/{run_id}").json()
-    response = api.post(f"/api/v1/runs/{run_id}/approvals/{approval_id}/decision", json={
-        "decision": "approve", "expected_version": run["state_version"],
-    })
-    assert response.status_code == 200, response.text
+def decide(run_id, decision, expected_version=None):
+    version = expected_version or run_json(run_id)["state_version"]
+    return api.post(f"/api/v1/runs/{run_id}/decision", json={"decision": decision, "expected_version": version})
 
 
-def test_complete_run_is_saved_and_sent_once(db, monkeypatch):
-    monkeypatch.setattr("app.graph.call_llm", plan)
-    before = db.scalar(select(func.count()).select_from(Run))
-    first = make_run()
-    second = make_run()
-    assert first["id"] != second["id"]
-    assert db.scalar(select(func.count()).select_from(Run)) == before + 2
-    for run_id in (first["id"], second["id"]):
-        assert db.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.run_id == uuid.UUID(run_id))) == 1
-
-    worker = Worker()
-    run_id = first["id"]
-    target = uuid.UUID(run_id)
-    assert worker.tick(target)
-    plan_response = api.get(f"/api/v1/runs/{run_id}/plan")
-    assert plan_response.status_code == 200
-    assert len(plan_response.json()["steps"]) == 2
-    assert api.get(f"/api/v1/runs/{run_id}").json()["status"] == "PLAN_READY"
-    confirmed = confirm(run_id)
-    assert api.post(f"/api/v1/runs/{run_id}/decision", json={
-        "decision": "confirm", "expected_version": confirmed["state_version"] - 1,
-    }).status_code == 409
-    assert worker.tick(target)  # echo
-    assert worker.tick(target)  # approval row, before any send
-    approvals = api.get(f"/api/v1/runs/{run_id}/approvals").json()
-    assert len(approvals) == 1 and approvals[0]["payload"] == {"message": "hello"}
-    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run_id))) == 0
-    approve(run_id, approvals[0]["id"])
-    assert api.post(f"/api/v1/runs/{run_id}/approvals/{approvals[0]['id']}/decision", json={
-        "decision": "approve", "expected_version": confirmed["state_version"],
-    }).status_code == 409
-    assert worker.tick(target)
-    assert api.get(f"/api/v1/runs/{run_id}").json()["status"] == "COMPLETED"
-    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run_id))) == 1
-    assert [s.status for s in db.execute(select(Step).where(Step.run_id == uuid.UUID(run_id)).order_by(Step.position)).scalars()] == ["COMPLETED", "COMPLETED"]
-    send_step = db.execute(select(Step).where(Step.run_id == uuid.UUID(run_id), Step.tool == "inbox.send")).scalar_one()
-    repeat = TOOLS["inbox.send"].fn(InboxArgs(message="hello"), Call(run_id=uuid.UUID(run_id), step_id=send_step.id))
-    assert repeat.delivery_key == str(send_step.id)
-    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run_id))) == 1
+def deliveries(db, run_id):
+    return db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == run_id))
 
 
-def test_rejecting_plan_or_send_prevents_delivery(db, monkeypatch):
-    monkeypatch.setattr("app.graph.call_llm", plan)
-    worker = Worker()
-    run = make_run("Prepare a message but do not send it")
-    worker.tick(uuid.UUID(run["id"]))
-    ready = api.get(f"/api/v1/runs/{run['id']}").json()
-    rejected = api.post(f"/api/v1/runs/{run['id']}/decision", json={
-        "decision": "reject", "expected_version": ready["state_version"],
-    })
-    assert rejected.status_code == 200 and rejected.json()["status"] == "REJECTED"
-    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run["id"]))) == 0
-
-    run = make_run()
-    worker.tick(uuid.UUID(run["id"]))
-    confirm(run["id"])
-    worker.tick(uuid.UUID(run["id"]))
-    worker.tick(uuid.UUID(run["id"]))
-    approval = api.get(f"/api/v1/runs/{run['id']}/approvals").json()[0]
-    waiting = api.get(f"/api/v1/runs/{run['id']}").json()
-    rejected = api.post(f"/api/v1/runs/{run['id']}/approvals/{approval['id']}/decision", json={
-        "decision": "reject", "expected_version": waiting["state_version"],
-    })
-    assert rejected.status_code == 200 and rejected.json()["status"] == "REJECTED"
-    assert db.get(Approval, uuid.UUID(approval["id"])).status == "REJECTED"
-    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run["id"]))) == 0
+def steps(db, run_id):
+    return db.execute(select(Step).where(Step.run_id == run_id).order_by(Step.position)
+                      .execution_options(populate_existing=True)).scalars().all()
 
 
-def run_to_approved_send(monkeypatch):
-    monkeypatch.setattr("app.graph.call_llm", plan)
-    worker = Worker()
-    run = make_run()
-    run_id = uuid.UUID(run["id"])
-    worker.tick(run_id)
-    confirm(run["id"])
-    worker.tick(run_id)  # echo
-    worker.tick(run_id)  # approval requested
-    approval = api.get(f"/api/v1/runs/{run['id']}/approvals").json()[0]
-    approve(run["id"], approval["id"])
+def run_to_approval(worker=None):
+    worker = worker or Worker()
+    run_id = make_run()
+    worker.tick(run_id)            # plan -> PLAN_READY
+    assert decide(run_id, "confirm").status_code == 200
+    worker.tick(run_id)            # echo runs, then the send waits -> AWAITING_APPROVAL
     return worker, run_id
 
 
+def test_complete_run_pauses_twice_and_sends_once(db):
+    before = db.scalar(select(func.count()).select_from(Run))
+    first, second = make_run(), make_run()
+    assert first != second
+    assert db.scalar(select(func.count()).select_from(Run)) == before + 2
+
+    # A fresh Worker opens a fresh checkpointer connection on every tick, so each resume is a "restart".
+    run_id = first
+    assert Worker().tick(run_id)
+    assert run_json(run_id)["status"] == "PLAN_READY"
+    assert len(api.get(f"/api/v1/runs/{run_id}/plan").json()["steps"]) == 2
+
+    confirmed = decide(run_id, "confirm")
+    assert confirmed.status_code == 200 and confirmed.json()["status"] == "EXECUTING"
+    assert decide(run_id, "confirm", expected_version=confirmed.json()["state_version"] - 1).status_code == 409
+
+    assert Worker().tick(run_id)
+    assert run_json(run_id)["status"] == "AWAITING_APPROVAL"
+    echo, send = steps(db, run_id)
+    assert (echo.status, echo.result, send.status) == ("COMPLETED", {"text": "hello"}, "AWAITING_APPROVAL")
+    assert deliveries(db, run_id) == 0
+
+    approved = decide(run_id, "approve")
+    assert approved.status_code == 200
+    assert decide(run_id, "approve", expected_version=approved.json()["state_version"] - 1).status_code == 409
+
+    assert Worker().tick(run_id)
+    assert run_json(run_id)["status"] == "COMPLETED"
+    assert [s.status for s in steps(db, run_id)] == ["COMPLETED", "COMPLETED"]
+    assert deliveries(db, run_id) == 1
+    assert db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id)
+                      .order_by(AuditEvent.sequence)).scalars().all() == [
+        "RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED", "PLAN_CONFIRMED", "STEP_COMPLETED",
+        "APPROVAL_REQUESTED", "STEP_APPROVED", "STEP_COMPLETED", "RUN_COMPLETED",
+    ]
+
+    # Calling the tool again for the same step (a retry after a crash) delivers nothing new.
+    send = steps(db, run_id)[1]
+    TOOLS["inbox.send"].fn(InboxArgs(message="hello"), Call(run_id=run_id, step_id=send.id))
+    assert deliveries(db, run_id) == 1
+
+
+def test_rejecting_the_plan_or_the_step_prevents_delivery(db):
+    worker = Worker()
+    run_id = make_run("Prepare a message but do not send it")
+    worker.tick(run_id)
+    rejected = decide(run_id, "reject")
+    assert rejected.status_code == 200 and rejected.json()["status"] == "REJECTED"
+    assert worker.claim(run_id) is None  # rejected runs are never picked up again
+    assert deliveries(db, run_id) == 0
+
+    worker, run_id = run_to_approval(worker)
+    rejected = decide(run_id, "reject")
+    assert rejected.status_code == 200 and rejected.json()["status"] == "REJECTED"
+    assert steps(db, run_id)[1].status == "REJECTED"
+    assert deliveries(db, run_id) == 0
+
+
+def test_decision_must_match_the_pause(db):
+    worker = Worker()
+    run_id = make_run()
+    worker.tick(run_id)
+    assert decide(run_id, "approve").status_code == 409  # PLAN_READY takes confirm/reject
+    decide(run_id, "confirm")
+    worker.tick(run_id)
+    assert decide(run_id, "confirm").status_code == 409  # AWAITING_APPROVAL takes approve/reject
+
+
 def test_failed_tool_call_is_retried_and_sends_once(db, monkeypatch):
-    worker, run_id = run_to_approved_send(monkeypatch)
+    worker, run_id = run_to_approval()
+    decide(run_id, "approve")
     real = TOOLS["inbox.send"]
     calls = 0
 
@@ -144,54 +149,52 @@ def test_failed_tool_call_is_retried_and_sends_once(db, monkeypatch):
 
     monkeypatch.setitem(TOOLS, "inbox.send", replace(real, fn=delivered_then_lost_reply))
     worker.tick(run_id)
-    assert api.get(f"/api/v1/runs/{run_id}").json()["status"] == "EXECUTING"
-    worker.tick(run_id)
     assert calls == 2
-    assert api.get(f"/api/v1/runs/{run_id}").json()["status"] == "COMPLETED"
-    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == run_id)) == 1
+    assert run_json(run_id)["status"] == "COMPLETED"
+    assert deliveries(db, run_id) == 1
+    assert steps(db, run_id)[1].attempts == 2
 
 
 def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
-    worker, run_id = run_to_approved_send(monkeypatch)
+    worker, run_id = run_to_approval()
+    decide(run_id, "approve")
 
     def always_down(args, call):
         raise ConnectionError("inbox is down")
 
     monkeypatch.setitem(TOOLS, "inbox.send", replace(TOOLS["inbox.send"], fn=always_down))
-    for _ in range(MAX_ATTEMPTS):
-        worker.tick(run_id)
-    saved = api.get(f"/api/v1/runs/{run_id}").json()
+    worker.tick(run_id)
+    saved = run_json(run_id)
     assert saved["status"] == "EXECUTION_FAILED"
     assert "inbox is down" in saved["error"]
-    step = db.execute(select(Step).where(Step.run_id == run_id, Step.tool == "inbox.send")).scalar_one()
-    assert (step.status, step.attempts) == ("FAILED", MAX_ATTEMPTS)
+    send = steps(db, run_id)[1]
+    assert (send.status, send.attempts) == ("FAILED", graph_module.MAX_ATTEMPTS)
 
 
 def test_planning_error_is_persisted(db, monkeypatch):
     def fail(goal):
         raise ConnectionError("Ollama model missing or timed out")
 
-    monkeypatch.setattr("app.graph.call_llm", fail)
-    run = make_run()
-    Worker().tick(uuid.UUID(run["id"]))
-    saved = api.get(f"/api/v1/runs/{run['id']}").json()
+    monkeypatch.setattr(graph_module, "call_llm", fail)
+    run_id = make_run()
+    Worker().tick(run_id)
+    saved = run_json(run_id)
     assert saved["status"] == "PLANNING_FAILED"
     assert "Ollama" in saved["error"]
-    assert db.scalar(select(func.count()).select_from(Plan).where(Plan.run_id == uuid.UUID(run["id"]))) == 0
+    assert db.scalar(select(func.count()).select_from(Plan).where(Plan.run_id == run_id)) == 0
 
 
-def test_expired_lease_is_reclaimed(db, monkeypatch):
-    monkeypatch.setattr("app.graph.call_llm", plan)
-    run = make_run()
+def test_expired_lease_is_reclaimed(db):
+    run_id = make_run()
     first = Worker("first")
-    assert first.claim(uuid.UUID(run["id"])) == uuid.UUID(run["id"])
-    saved = db.get(Run, uuid.UUID(run["id"]))
-    saved.lease_expires_at = utcnow() - timedelta(seconds=1)
+    assert first.claim(run_id) == run_id
+    saved = db.get(Run, run_id)
+    saved.lease_until = utcnow() - timedelta(seconds=1)
     db.commit()
     second = Worker("second")
-    assert second.claim(uuid.UUID(run["id"])) == uuid.UUID(run["id"])
-    first.release(uuid.UUID(run["id"]))
-    assert db.get(Run, uuid.UUID(run["id"]), populate_existing=True).lease_owner == "second"
-    second.process(uuid.UUID(run["id"]))
-    second.release(uuid.UUID(run["id"]))
-    assert api.get(f"/api/v1/runs/{run['id']}").json()["status"] == "PLAN_READY"
+    assert second.claim(run_id) == run_id
+    first.release(run_id)  # no effect: the lease isn't first's any more
+    assert db.get(Run, run_id, populate_existing=True).lease_owner == "second"
+    second.process(run_id)
+    second.release(run_id)
+    assert run_json(run_id)["status"] == "PLAN_READY"

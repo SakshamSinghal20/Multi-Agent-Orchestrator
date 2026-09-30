@@ -49,7 +49,7 @@
 <body>
 <main>
   <h1>Multi-Agent Task Orchestrator</h1>
-  <p class="muted">Describe a goal using the local text and inbox tools. Review the plan before it runs, then approve any inbox message.</p>
+  <p class="muted">Describe a goal using the local text and inbox tools. Review the plan before it runs, then approve any step that needs it.</p>
 
   <form id="goal-form" novalidate>
     <label for="goal">Goal</label>
@@ -88,13 +88,13 @@
     </section>
 
     <section id="approval-section" hidden aria-labelledby="approval-heading">
-      <h2 id="approval-heading">Approve inbox message</h2>
+      <h2 id="approval-heading">Approve step</h2>
       <div class="panel">
-        <p>This message will be sent to the local inbox:</p>
+        <p>This step needs your approval before it runs: <strong id="approval-step"></strong></p>
         <pre id="approval-payload"></pre>
         <div class="actions">
-          <button id="approve-send" type="button">Send to inbox</button>
-          <button id="reject-send" type="button" class="secondary">Reject send</button>
+          <button id="approve-step" type="button">Approve and run</button>
+          <button id="reject-step" type="button" class="secondary">Reject</button>
         </div>
         <p id="approval-decision-error" class="error decision-error" role="alert"></p>
       </div>
@@ -108,7 +108,7 @@
 <script>
 const FINAL = new Set(["COMPLETED", "PLANNING_FAILED", "EXECUTION_FAILED", "REJECTED", "ABORTED"]);
 const $ = (id) => document.getElementById(id);
-let runId = null, lastSequence = 0, timer = null, currentRun = null, pendingApproval = null;
+let runId = null, lastSequence = 0, timer = null, currentRun = null;
 
 async function api(path, options = {}) {
   const res = await fetch(`/api/v1${path}`, { headers: { "Content-Type": "application/json" }, ...options });
@@ -143,7 +143,6 @@ function watch(id) {
   runId = id;
   lastSequence = 0;
   currentRun = null;
-  pendingApproval = null;
   $("events").replaceChildren();
   $("plan-section").hidden = true;
   $("approval-section").hidden = true;
@@ -156,17 +155,16 @@ async function poll() {
   timer = null;
   const id = runId;
   try {
-    const [run, events, plan, approvals] = await Promise.all([
+    const [run, events, plan] = await Promise.all([
       api(`/runs/${id}`),
       api(`/runs/${id}/events?after_sequence=${lastSequence}`),
       api(`/runs/${id}/plan`).catch(err => { if (err.status === 404) return null; throw err; }),
-      api(`/runs/${id}/approvals`),
     ]);
     if (id !== runId) return;  // a newer run was started meanwhile
     $("conn").hidden = true;
     renderRun(run);
     renderPlan(plan, run);
-    renderApproval(approvals, run);
+    renderApproval(plan, run);
     events.forEach(renderEvent);
     if (FINAL.has(run.status)) return;
   } catch (err) {
@@ -214,10 +212,12 @@ function renderPlan(plan, run) {
   $("plan-actions").hidden = run.status !== "PLAN_READY";
 }
 
-function renderApproval(approvals, run) {
-  pendingApproval = approvals.find(approval => approval.status === "PENDING") || null;
-  $("approval-section").hidden = run.status !== "AWAITING_APPROVAL" || !pendingApproval;
-  if (pendingApproval) $("approval-payload").textContent = pendingApproval.payload.message;
+function renderApproval(plan, run) {
+  const step = plan?.steps.find(s => s.status === "AWAITING_APPROVAL");
+  $("approval-section").hidden = run.status !== "AWAITING_APPROVAL" || !step;
+  if (!step) return;
+  $("approval-step").textContent = `${step.summary} (${step.tool})`;
+  $("approval-payload").textContent = JSON.stringify(step.arguments, null, 2);
 }
 
 async function decide(path, decision, errorId, buttons) {
@@ -236,12 +236,8 @@ async function decide(path, decision, errorId, buttons) {
 
 $("confirm-plan").addEventListener("click", () => decide(`/runs/${runId}/decision`, "confirm", "plan-decision-error", ["confirm-plan", "reject-plan"]));
 $("reject-plan").addEventListener("click", () => decide(`/runs/${runId}/decision`, "reject", "plan-decision-error", ["confirm-plan", "reject-plan"]));
-$("approve-send").addEventListener("click", () => {
-  if (pendingApproval) decide(`/runs/${runId}/approvals/${pendingApproval.id}/decision`, "approve", "approval-decision-error", ["approve-send", "reject-send"]);
-});
-$("reject-send").addEventListener("click", () => {
-  if (pendingApproval) decide(`/runs/${runId}/approvals/${pendingApproval.id}/decision`, "reject", "approval-decision-error", ["approve-send", "reject-send"]);
-});
+$("approve-step").addEventListener("click", () => decide(`/runs/${runId}/decision`, "approve", "approval-decision-error", ["approve-step", "reject-step"]));
+$("reject-step").addEventListener("click", () => decide(`/runs/${runId}/decision`, "reject", "approval-decision-error", ["approve-step", "reject-step"]));
 
 function renderEvent(event) {
   lastSequence = Math.max(lastSequence, event.sequence);

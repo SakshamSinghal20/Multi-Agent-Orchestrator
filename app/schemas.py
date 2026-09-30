@@ -91,7 +91,7 @@ class EventOut(BaseModel):
 class DecisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    decision: Literal["confirm", "reject", "approve"]
+    decision: Literal["confirm", "approve", "reject"]
     expected_version: int = Field(ge=1)
 
 
@@ -115,13 +115,3 @@ class PlanOut(BaseModel):
     summary: str
     model: str
     steps: list[StepOut]
-
-
-class ApprovalOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: uuid.UUID
-    step_id: uuid.UUID
-    payload: dict
-    status: str
-    created_at: datetime

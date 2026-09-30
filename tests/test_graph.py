@@ -6,7 +6,7 @@ from app.db import AuditEvent, Run
 from app.graph import build_graph, open_checkpointer
 from app.runs import create_run, transition
 from app.schemas import Plan, RunStatus
-from app.worker import claim, process
+from app.worker import Worker
 
 TWO_STEPS = {"summary": "Say hello twice.", "steps": [
     {"id": "s1", "purpose": "Say hello", "tool": "text.echo", "args": {"text": "hello"}, "depends_on": []},
@@ -31,7 +31,7 @@ def fake_llm(monkeypatch, plan: dict | Exception):
 
 def plan_run(db, graph, run=None):
     run = run or create_run(db, "Say hello twice")
-    process(graph, run.id)
+    assert Worker(graph=graph).tick(run.id)
     return db.get(Run, run.id, populate_existing=True)
 
 
@@ -78,6 +78,6 @@ def test_run_left_in_planning_by_a_crash_is_planned(db, graph, monkeypatch):
 
 def test_claim_leases_each_run_once(db):
     run = create_run(db, "Say hello twice")
-    ids = list(iter(lambda: claim(db), None))
+    ids = list(iter(Worker("claimer").claim, None))
     assert ids.count(run.id) == 1
     assert len(ids) == len(set(ids))
