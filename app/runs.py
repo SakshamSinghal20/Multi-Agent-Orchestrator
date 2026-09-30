@@ -44,6 +44,7 @@ def transition(
     actor: str,
     payload: dict | None = None,
     error: str | None = None,
+    fields: dict | None = None,
 ) -> Run:
     """Move a run to `to` and record why, in one transaction. Raises and changes nothing on any check failure."""
     to = RunStatus(to)
@@ -62,6 +63,8 @@ def transition(
         run.state_version += 1
         if error is not None:
             run.error = error
+        for name, value in (fields or {}).items():  # other columns that must change in the same transaction
+            setattr(run, name, value)
         append_event(db, run.id, event_type, actor, {
             **(payload or {}), "from": current.value, "to": to.value, "version": run.state_version,
         })

@@ -3,7 +3,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 
 class RunStatus(StrEnum):
@@ -34,6 +34,20 @@ TRANSITIONS: dict[RunStatus, frozenset[RunStatus]] = {
 }
 
 
+# --- the plan the LLM returns: {"steps": [{"id", "purpose", "tool", "args", "depends_on"}]} ---
+
+class PlanStep(BaseModel):
+    id: str
+    purpose: str
+    tool: str
+    args: dict
+    depends_on: list[str] = []
+
+
+class Plan(BaseModel):
+    steps: list[PlanStep] = Field(min_length=1)
+
+
 # --- API bodies ---
 
 class RunCreate(BaseModel):
@@ -51,6 +65,8 @@ class RunOut(BaseModel):
     status: RunStatus
     state_version: int
     error: str | None
+    plan: dict | None
+    plan_version: int
     created_at: datetime
     updated_at: datetime
 
