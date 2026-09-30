@@ -45,6 +45,7 @@ def transition(
     payload: dict | None = None,
     error: str | None = None,
     fields: dict | None = None,
+    commit: bool = True,
 ) -> Run:
     """Move a run to `to` and record why, in one transaction. Raises and changes nothing on any check failure."""
     to = RunStatus(to)
@@ -63,12 +64,15 @@ def transition(
         run.state_version += 1
         if error is not None:
             run.error = error
-        for name, value in (fields or {}).items():  # other columns that must change in the same transaction
+        for name, value in (fields or {}).items():
+            if name not in {"plan", "plan_version"}:
+                raise ValueError(f"Unsupported transition field {name}")
             setattr(run, name, value)
         append_event(db, run.id, event_type, actor, {
             **(payload or {}), "from": current.value, "to": to.value, "version": run.state_version,
         })
-        db.commit()
+        if commit:
+            db.commit()
     except Exception:
         db.rollback()  # releases the row lock
         raise
