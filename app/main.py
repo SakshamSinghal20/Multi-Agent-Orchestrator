@@ -121,8 +121,9 @@ def get_events(run_id: uuid.UUID, after_sequence: int = Query(0, ge=0), db: Sess
 
 @app.get("/api/v1/runs/{run_id}/plan", response_model=PlanOut)
 def get_plan(run_id: uuid.UUID, db: Session = Depends(get_db)):
-    run_or_404(db, run_id)
-    plan = db.execute(select(Plan).where(Plan.run_id == run_id).options(selectinload(Plan.steps))).scalar_one_or_none()
+    run = run_or_404(db, run_id)
+    plan = db.execute(select(Plan).where(Plan.run_id == run_id, Plan.version == run.plan_version)
+                      .options(selectinload(Plan.steps))).scalar_one_or_none()
     if plan is None:
         raise HTTPException(status_code=404, detail="Plan is not ready")
     return plan

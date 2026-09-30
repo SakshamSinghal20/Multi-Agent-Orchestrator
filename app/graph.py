@@ -23,7 +23,7 @@ from app.config import settings
 from app.db import Plan as SavedPlan, Run, SessionLocal, Step
 from app.runs import append_event, transition
 from app.schemas import Plan, RunStatus
-from app.tools import TOOLS, Call
+from app.tools import TOOLS, Call, Tool, active_tools
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 # ponytail: a failing tool is retried in-process with a short backoff; a longer outage fails the run.
@@ -39,17 +39,17 @@ class State(TypedDict, total=False):
 
 # --- the LLM call ---
 
-def tool_catalog() -> str:
+def tool_catalog(tools: dict[str, Tool]) -> str:
     return "\n".join(
         f"- `{tool.name}`: {tool.description}"
         + (" Needs operator approval, so use it at most once, as the final step." if tool.requires_approval else "")
         + f"\n  args JSON schema: {json.dumps(tool.args_model.model_json_schema())}"
-        for tool in TOOLS.values()
+        for tool in tools.values()
     )
 
 
-def call_llm(goal: str) -> Plan:
-    pre = (PROMPTS_DIR / "planner_pre.md").read_text(encoding="utf-8").replace("{tools}", tool_catalog())
+def call_llm(goal: str, tools: dict[str, Tool]) -> Plan:
+    pre = (PROMPTS_DIR / "planner_pre.md").read_text(encoding="utf-8").replace("{tools}", tool_catalog(tools))
     post = (PROMPTS_DIR / "planner_post.md").read_text(encoding="utf-8")
     # reasoning=False turns thinking off and num_ctx/client_kwargs bound memory and time (ChatOllama options).
     # json_schema makes the provider constrain the output to Plan.
@@ -60,7 +60,7 @@ def call_llm(goal: str) -> Plan:
     )
 
 
-def validate(plan: Plan) -> list[str]:
+def validate(plan: Plan, tools: dict[str, Tool] = TOOLS) -> list[str]:
     """Deterministic checks the schema can't express. Dependencies must point backwards, so the plan is acyclic."""
     if not plan.steps:
         return [f"The goal can't be done with the available tools: {plan.summary or 'no reason given'}"]
@@ -68,7 +68,7 @@ def validate(plan: Plan) -> list[str]:
     for position, step in enumerate(plan.steps, 1):
         if step.id in earlier:
             errors.append(f"step {step.id}: duplicate id")
-        tool = TOOLS.get(step.tool)
+        tool = tools.get(step.tool)
         if tool is None:
             errors.append(f"step {step.id}: unknown tool {step.tool!r}")
         else:
@@ -111,8 +111,9 @@ def planner(state: State, config: RunnableConfig) -> State:
 
     # The model call runs without a database transaction or row lock.
     try:
-        plan = call_llm(goal)
-        errors = validate(plan)
+        tools = active_tools()
+        plan = call_llm(goal, tools)
+        errors = validate(plan, tools)
     except Exception as exc:
         errors = [f"{type(exc).__name__}: {exc}"[:1000]]
 
@@ -125,17 +126,19 @@ def planner(state: State, config: RunnableConfig) -> State:
                        event_type="PLANNING_FAILED", actor="worker", payload={"errors": errors},
                        error="; ".join(errors)[:2000])
         else:
+            version = run.plan_version + 1
             summary = plan.summary or "; ".join(step.purpose for step in plan.steps)[:1000]
-            saved = SavedPlan(run_id=run_id, summary=summary, model=settings.llm_model)
+            saved = SavedPlan(run_id=run_id, version=version, summary=summary, model=settings.llm_model)
             db.add(saved)
             db.flush()
             for position, step in enumerate(plan.steps, 1):
-                db.add(Step(plan_id=saved.id, run_id=run_id, position=position,
-                            summary=step.purpose, tool=step.tool,
+                db.add(Step(plan_id=saved.id, run_id=run_id, position=position, step_key=step.id,
+                            depends_on=step.depends_on, summary=step.purpose, tool=step.tool,
                             arguments=step.args, status="PENDING"))
             transition(db, run_id, RunStatus.PLAN_READY, expected_version=expected_version,
-                       event_type="PLAN_SAVED", actor="worker", payload={"plan_id": str(saved.id)},
-                       fields={"plan": plan.model_dump(), "plan_version": run.plan_version + 1}, commit=False)
+                       event_type="PLAN_SAVED", actor="worker",
+                       payload={"plan_id": str(saved.id), "plan_version": version, "plan": plan.model_dump()},
+                       fields={"plan_version": version}, commit=False)
             db.commit()
         return {"status": run.status}
 
@@ -146,9 +149,14 @@ def plan_review(state: State) -> State:
     return {"status": current_status(uuid.UUID(state["run_id"]))}
 
 
-def next_step(db, run_id: uuid.UUID) -> Step | None:
-    return db.execute(select(Step).where(Step.run_id == run_id, Step.status.in_(("PENDING", "AWAITING_APPROVAL")))
-                      .order_by(Step.position).limit(1)).scalar_one_or_none()
+def next_step(db, run: Run) -> Step | None:
+    """The first unfinished step of the run's current plan version."""
+    return db.execute(
+        select(Step).join(SavedPlan, Step.plan_id == SavedPlan.id)
+        .where(SavedPlan.run_id == run.id, SavedPlan.version == run.plan_version,
+               Step.status.in_(("PENDING", "AWAITING_APPROVAL")))
+        .order_by(Step.position).limit(1)
+    ).scalar_one_or_none()
 
 
 def dispatch(state: State, config: RunnableConfig) -> State:
@@ -160,7 +168,7 @@ def dispatch(state: State, config: RunnableConfig) -> State:
         run = db.get(Run, run_id)
         if run.status not in (RunStatus.EXECUTING, RunStatus.AWAITING_APPROVAL) or not holds_lease(run, owner):
             return {"status": run.status}
-        step = next_step(db, run_id)
+        step = next_step(db, run)
         if step is None:
             run = transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
                              event_type="RUN_COMPLETED", actor="worker")

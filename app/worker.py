@@ -11,6 +11,7 @@ from sqlalchemy import or_, select
 from app.db import Run, SessionLocal
 from app.graph import build_graph, open_checkpointer
 from app.schemas import RunStatus
+from app.tools import sync_registry
 
 log = logging.getLogger(__name__)
 # ponytail: fixed lease, no heartbeat. A run whose steps take longer than this can be picked up twice;
@@ -101,6 +102,7 @@ def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     with open_checkpointer() as checkpointer:
         checkpointer.setup()  # creates/updates LangGraph's checkpoint tables; idempotent
+        sync_registry()
         worker = Worker(graph=build_graph(checkpointer))
         log.info("Worker %s started", worker.worker_id)
         while True:

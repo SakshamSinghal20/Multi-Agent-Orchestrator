@@ -2,7 +2,7 @@ import pytest
 from sqlalchemy import select
 
 from app import graph as graph_module
-from app.db import AuditEvent, Run
+from app.db import AuditEvent, Plan as SavedPlan, Run, Step
 from app.graph import build_graph, open_checkpointer
 from app.runs import create_run, transition
 from app.schemas import Plan, RunStatus
@@ -22,7 +22,7 @@ def graph():
 
 
 def fake_llm(monkeypatch, plan: dict | Exception):
-    def call_llm(goal):
+    def call_llm(goal, tools):
         if isinstance(plan, Exception):
             raise plan
         return Plan.model_validate(plan)
@@ -43,8 +43,15 @@ def test_valid_plan_is_saved_and_graph_waits_for_review(db, graph, monkeypatch):
     fake_llm(monkeypatch, TWO_STEPS)
     run = plan_run(db, graph)
     assert (run.status, run.plan_version, run.error) == ("PLAN_READY", 1, None)
-    assert run.plan == Plan.model_validate(TWO_STEPS).model_dump()
+    saved = db.execute(select(SavedPlan).where(SavedPlan.run_id == run.id)).scalar_one()
+    assert (saved.version, saved.summary) == (1, "Say hello twice.")
+    steps = db.execute(select(Step).where(Step.plan_id == saved.id).order_by(Step.position)).scalars().all()
+    assert [(s.step_key, s.tool, s.arguments, s.depends_on) for s in steps] == [
+        ("s1", "text.echo", {"text": "hello"}, []), ("s2", "text.echo", {"text": "again"}, ["s1"]),
+    ]
     assert event_types(db, run.id) == ["RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED"]
+    plan_saved = db.execute(select(AuditEvent).where(AuditEvent.run_id == run.id, AuditEvent.event_type == "PLAN_SAVED")).scalar_one()
+    assert plan_saved.payload["plan"] == Plan.model_validate(TWO_STEPS).model_dump()
     assert graph.get_state({"configurable": {"thread_id": str(run.id)}}).next == ("plan_review",)
 
 
@@ -57,7 +64,7 @@ def test_invalid_plan_fails_planning_with_reason(db, graph, monkeypatch, step, r
     bad = {**TWO_STEPS, "steps": [{**TWO_STEPS["steps"][0], **step}, TWO_STEPS["steps"][1]]}
     fake_llm(monkeypatch, bad)
     run = plan_run(db, graph)
-    assert (run.status, run.plan, run.plan_version) == ("PLANNING_FAILED", None, 0)
+    assert (run.status, run.plan_version) == ("PLANNING_FAILED", 0)
     assert reason in run.error
     assert event_types(db, run.id)[-1] == "PLANNING_FAILED"
 
@@ -81,3 +88,25 @@ def test_claim_leases_each_run_once(db):
     ids = list(iter(Worker("claimer").claim, None))
     assert ids.count(run.id) == 1
     assert len(ids) == len(set(ids))
+
+
+def test_registry_follows_code_and_switches_tools_off(db, graph, monkeypatch):
+    from app.db import ToolRegistry
+    from app.tools import TOOLS, active_tools, sync_registry
+
+    sync_registry()
+    rows = {row.name: row for row in db.execute(select(ToolRegistry).execution_options(populate_existing=True)).scalars()}
+    for name, tool in TOOLS.items():
+        assert rows[name].argument_schema == tool.args_model.model_json_schema()
+        assert rows[name].requires_approval == tool.requires_approval
+    offered = []
+    monkeypatch.setattr(graph_module, "call_llm", lambda goal, tools: offered.append(set(tools)) or Plan.model_validate(TWO_STEPS))
+    rows["inbox.send"].active = False
+    db.commit()
+    try:
+        assert "inbox.send" not in active_tools()
+        plan_run(db, graph)
+        assert offered == [{"text.echo"}]
+    finally:
+        rows["inbox.send"].active = True
+        db.commit()

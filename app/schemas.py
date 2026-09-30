@@ -72,7 +72,6 @@ class RunOut(BaseModel):
     status: RunStatus
     state_version: int
     error: str | None
-    plan: dict | None
     plan_version: int
     created_at: datetime
     updated_at: datetime
@@ -100,6 +99,8 @@ class StepOut(BaseModel):
 
     id: uuid.UUID
     position: int
+    step_key: str
+    depends_on: list[str]
     summary: str
     tool: str
     arguments: dict
@@ -112,6 +113,7 @@ class PlanOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    version: int
     summary: str
     model: str
     steps: list[StepOut]

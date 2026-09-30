@@ -65,7 +65,7 @@ def transition(
         if error is not None:
             run.error = error
         for name, value in (fields or {}).items():
-            if name not in {"plan", "plan_version"}:
+            if name != "plan_version":
                 raise ValueError(f"Unsupported transition field {name}")
             setattr(run, name, value)
         append_event(db, run.id, event_type, actor, {

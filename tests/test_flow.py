@@ -16,7 +16,7 @@ from app.worker import Worker, utcnow
 api = TestClient(api_app)
 
 
-def plan(goal=None):
+def plan(goal=None, tools=None):
     return PlanSchema.model_validate({
         "summary": "Echo the message and send it to the local inbox.",
         "steps": [
@@ -172,7 +172,7 @@ def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
 
 
 def test_planning_error_is_persisted(db, monkeypatch):
-    def fail(goal):
+    def fail(goal, tools):
         raise ConnectionError("Ollama model missing or timed out")
 
     monkeypatch.setattr(graph_module, "call_llm", fail)
