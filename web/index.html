@@ -31,6 +31,13 @@
   .status { font-weight: 700; letter-spacing: .02em; }
   .status.failed { color: var(--bad); }
   .status.done { color: var(--good); }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
+  .actions button { margin-top: 12px; }
+  button.secondary { color: var(--fg); background: var(--panel); border: 1px solid var(--line); }
+  .steps { margin: 12px 0 0; padding-left: 22px; }
+  .steps li { padding: 8px 0; }
+  .step-state { color: var(--muted); font-size: 13px; }
+  .decision-error { margin-top: 8px; }
   ol.events { list-style: none; padding: 0; margin: 0; }
   ol.events li { border-top: 1px solid var(--line); padding: 8px 0; }
   ol.events li:first-child { border-top: 0; }
@@ -42,12 +49,12 @@
 <body>
 <main>
   <h1>Multi-Agent Task Orchestrator</h1>
-  <p class="muted">Describe a goal. The system plans it, you confirm the plan, then it runs.</p>
+  <p class="muted">Describe a goal using the local text and inbox tools. Review the plan before it runs, then approve any inbox message.</p>
 
   <form id="goal-form" novalidate>
     <label for="goal">Goal</label>
     <textarea id="goal" name="goal" maxlength="2000" required aria-describedby="goal-help goal-error"
-      placeholder="e.g. Echo 'hello', then echo 'world'."></textarea>
+      placeholder="e.g. Echo 'hello', then send 'hello' to the local inbox."></textarea>
     <div id="goal-help" class="muted">10–2000 characters.</div>
     <p id="goal-error" class="error" role="alert"></p>
     <button id="submit" type="submit">Submit goal</button>
@@ -67,6 +74,32 @@
       <p id="conn" class="muted" hidden>Connection lost. Retrying…</p>
     </div>
 
+    <section id="plan-section" hidden aria-labelledby="plan-heading">
+      <h2 id="plan-heading">Plan</h2>
+      <div class="panel">
+        <p id="plan-summary"></p>
+        <ol id="plan-steps" class="steps"></ol>
+        <div id="plan-actions" class="actions" hidden>
+          <button id="confirm-plan" type="button">Confirm plan</button>
+          <button id="reject-plan" type="button" class="secondary">Reject plan</button>
+        </div>
+        <p id="plan-decision-error" class="error decision-error" role="alert"></p>
+      </div>
+    </section>
+
+    <section id="approval-section" hidden aria-labelledby="approval-heading">
+      <h2 id="approval-heading">Approve inbox message</h2>
+      <div class="panel">
+        <p>This message will be sent to the local inbox:</p>
+        <pre id="approval-payload"></pre>
+        <div class="actions">
+          <button id="approve-send" type="button">Send to inbox</button>
+          <button id="reject-send" type="button" class="secondary">Reject send</button>
+        </div>
+        <p id="approval-decision-error" class="error decision-error" role="alert"></p>
+      </div>
+    </section>
+
     <h2>Activity</h2>
     <div class="panel"><ol id="events" class="events"></ol></div>
   </section>
@@ -75,7 +108,7 @@
 <script>
 const FINAL = new Set(["COMPLETED", "PLANNING_FAILED", "EXECUTION_FAILED", "REJECTED", "ABORTED"]);
 const $ = (id) => document.getElementById(id);
-let runId = null, lastSequence = 0, timer = null;
+let runId = null, lastSequence = 0, timer = null, currentRun = null, pendingApproval = null;
 
 async function api(path, options = {}) {
   const res = await fetch(`/api/v1${path}`, { headers: { "Content-Type": "application/json" }, ...options });
@@ -109,18 +142,31 @@ function watch(id) {
   clearTimeout(timer);
   runId = id;
   lastSequence = 0;
+  currentRun = null;
+  pendingApproval = null;
   $("events").replaceChildren();
+  $("plan-section").hidden = true;
+  $("approval-section").hidden = true;
   $("run").hidden = false;
   poll();
 }
 
 async function poll() {
+  clearTimeout(timer);
+  timer = null;
   const id = runId;
   try {
-    const [run, events] = await Promise.all([api(`/runs/${id}`), api(`/runs/${id}/events?after_sequence=${lastSequence}`)]);
+    const [run, events, plan, approvals] = await Promise.all([
+      api(`/runs/${id}`),
+      api(`/runs/${id}/events?after_sequence=${lastSequence}`),
+      api(`/runs/${id}/plan`).catch(err => { if (err.status === 404) return null; throw err; }),
+      api(`/runs/${id}/approvals`),
+    ]);
     if (id !== runId) return;  // a newer run was started meanwhile
     $("conn").hidden = true;
     renderRun(run);
+    renderPlan(plan, run);
+    renderApproval(approvals, run);
     events.forEach(renderEvent);
     if (FINAL.has(run.status)) return;
   } catch (err) {
@@ -131,6 +177,7 @@ async function poll() {
 }
 
 function renderRun(run) {
+  currentRun = run;
   const status = $("run-status");
   status.textContent = run.status;
   status.className = "status" + (run.status.endsWith("FAILED") || run.status === "REJECTED" || run.status === "ABORTED" ? " failed" : run.status === "COMPLETED" ? " done" : "");
@@ -141,6 +188,60 @@ function renderRun(run) {
   $("run-error").hidden = !run.error;
   $("run-error").textContent = run.error || "";
 }
+
+function renderPlan(plan, run) {
+  $("plan-section").hidden = !plan;
+  if (!plan) return;
+  $("plan-summary").textContent = plan.summary;
+  const list = $("plan-steps");
+  list.replaceChildren();
+  for (const step of plan.steps) {
+    const item = document.createElement("li");
+    const title = document.createElement("strong");
+    title.textContent = step.summary;
+    const state = document.createElement("div");
+    state.className = "step-state";
+    state.textContent = `${step.tool} · ${step.status}`;
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Arguments and result";
+    const pre = document.createElement("pre");
+    pre.textContent = JSON.stringify({ arguments: step.arguments, result: step.result, error: step.error }, null, 2);
+    details.append(summary, pre);
+    item.append(title, state, details);
+    list.append(item);
+  }
+  $("plan-actions").hidden = run.status !== "PLAN_READY";
+}
+
+function renderApproval(approvals, run) {
+  pendingApproval = approvals.find(approval => approval.status === "PENDING") || null;
+  $("approval-section").hidden = run.status !== "AWAITING_APPROVAL" || !pendingApproval;
+  if (pendingApproval) $("approval-payload").textContent = pendingApproval.payload.message;
+}
+
+async function decide(path, decision, errorId, buttons) {
+  if (!currentRun) return;
+  $(errorId).textContent = "";
+  buttons.forEach(id => $(id).disabled = true);
+  try {
+    await api(path, { method: "POST", body: JSON.stringify({ decision, expected_version: currentRun.state_version }) });
+    await poll();
+  } catch (err) {
+    $(errorId).textContent = err.message;
+  } finally {
+    buttons.forEach(id => $(id).disabled = false);
+  }
+}
+
+$("confirm-plan").addEventListener("click", () => decide(`/runs/${runId}/decision`, "confirm", "plan-decision-error", ["confirm-plan", "reject-plan"]));
+$("reject-plan").addEventListener("click", () => decide(`/runs/${runId}/decision`, "reject", "plan-decision-error", ["confirm-plan", "reject-plan"]));
+$("approve-send").addEventListener("click", () => {
+  if (pendingApproval) decide(`/runs/${runId}/approvals/${pendingApproval.id}/decision`, "approve", "approval-decision-error", ["approve-send", "reject-send"]);
+});
+$("reject-send").addEventListener("click", () => {
+  if (pendingApproval) decide(`/runs/${runId}/approvals/${pendingApproval.id}/decision`, "reject", "approval-decision-error", ["approve-send", "reject-send"]);
+});
 
 function renderEvent(event) {
   lastSequence = Math.max(lastSequence, event.sequence);
