@@ -5,5 +5,4 @@ __pycache__/
 *.pyc
 *.db
 .env
-.impeccable/
 *.egg-info/
