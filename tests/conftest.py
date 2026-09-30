@@ -25,6 +25,10 @@ def fresh_database():
         conn.execute(text(f'CREATE DATABASE "{TEST_URL.database}"'))
     admin.dispose()
     command.upgrade(Config(str(Path(__file__).parent.parent / "alembic.ini")), "head")
+    # Concurrent checkpoint indexes must finish before test sessions open transactions.
+    from app.graph import open_checkpointer
+    with open_checkpointer() as checkpointer:
+        checkpointer.setup()
     yield
 
 
