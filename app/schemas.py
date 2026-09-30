@@ -51,8 +51,8 @@ class PlanStep(BaseModel):
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    summary: str = ""
-    steps: list[PlanStep] = Field(min_length=1, max_length=5)
+    summary: str
+    steps: list[PlanStep] = Field(max_length=5)  # empty = the goal can't be done; validate() says why
 
 
 # --- API bodies ---
@@ -86,21 +86,6 @@ class EventOut(BaseModel):
     actor: str
     payload: dict
     occurred_at: datetime
-
-
-class StepDraft(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    summary: Annotated[str, StringConstraints(min_length=1, max_length=300)]
-    tool: Literal["text.echo", "inbox.send"]
-    arguments: dict[str, str]
-
-
-class PlanDraft(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    summary: Annotated[str, StringConstraints(min_length=1, max_length=1000)]
-    steps: list[StepDraft] = Field(max_length=5)
 
 
 class DecisionIn(BaseModel):

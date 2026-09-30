@@ -8,20 +8,19 @@ from sqlalchemy import func, select
 from app.db import Approval, AuditEvent, InboxDelivery, Outbox, Plan, Run, Step
 from app.inbox import app as inbox_app
 from app.main import app as api_app
-from app.planner import PlanningError
-from app.schemas import PlanDraft
+from app.schemas import Plan as PlanSchema
 from app.worker import Worker, utcnow
 
 api = TestClient(api_app)
 inbox = TestClient(inbox_app)
 
 
-def draft():
-    return PlanDraft.model_validate({
+def plan(goal=None):
+    return PlanSchema.model_validate({
         "summary": "Echo the message and send it to the local inbox.",
         "steps": [
-            {"summary": "Echo hello", "tool": "text.echo", "arguments": {"text": "hello"}},
-            {"summary": "Send hello", "tool": "inbox.send", "arguments": {"message": "hello"}},
+            {"id": "s1", "purpose": "Echo hello", "tool": "text.echo", "args": {"text": "hello"}, "depends_on": []},
+            {"id": "s2", "purpose": "Send hello", "tool": "inbox.send", "args": {"message": "hello"}, "depends_on": ["s1"]},
         ],
     })
 
@@ -50,7 +49,7 @@ def approve(run_id, approval_id):
 
 
 def test_complete_run_is_saved_and_sent_once(db, monkeypatch):
-    monkeypatch.setattr("app.planner.make_plan", lambda goal, registry: draft())
+    monkeypatch.setattr("app.graph.call_llm", plan)
     monkeypatch.setattr("app.worker.httpx.post", lambda url, json, timeout: inbox.post("/deliveries", json=json))
     before = db.scalar(select(func.count()).select_from(Run))
     first = make_run()
@@ -95,7 +94,7 @@ def test_complete_run_is_saved_and_sent_once(db, monkeypatch):
 
 
 def test_rejecting_plan_or_send_prevents_delivery(db, monkeypatch):
-    monkeypatch.setattr("app.planner.make_plan", lambda goal, registry: draft())
+    monkeypatch.setattr("app.graph.call_llm", plan)
     worker = Worker()
     run = make_run("Prepare a message but do not send it")
     worker.tick(uuid.UUID(run["id"]))
@@ -122,7 +121,7 @@ def test_rejecting_plan_or_send_prevents_delivery(db, monkeypatch):
 
 
 def test_timeout_after_acceptance_retries_same_delivery_key(db, monkeypatch):
-    monkeypatch.setattr("app.planner.make_plan", lambda goal, registry: draft())
+    monkeypatch.setattr("app.graph.call_llm", plan)
     worker = Worker()
     run = make_run()
     worker.tick(uuid.UUID(run["id"]))
@@ -155,10 +154,10 @@ def test_timeout_after_acceptance_retries_same_delivery_key(db, monkeypatch):
 
 
 def test_planning_error_is_persisted(db, monkeypatch):
-    def fail(goal, registry):
-        raise PlanningError("Ollama model missing or timed out")
+    def fail(goal):
+        raise ConnectionError("Ollama model missing or timed out")
 
-    monkeypatch.setattr("app.planner.make_plan", fail)
+    monkeypatch.setattr("app.graph.call_llm", fail)
     run = make_run()
     Worker().tick(uuid.UUID(run["id"]))
     saved = api.get(f"/api/v1/runs/{run['id']}").json()
@@ -168,7 +167,7 @@ def test_planning_error_is_persisted(db, monkeypatch):
 
 
 def test_expired_lease_is_reclaimed(db, monkeypatch):
-    monkeypatch.setattr("app.planner.make_plan", lambda goal, registry: draft())
+    monkeypatch.setattr("app.graph.call_llm", plan)
     run = make_run()
     first = Worker("first")
     assert first.claim(uuid.UUID(run["id"])) == uuid.UUID(run["id"])

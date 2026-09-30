@@ -2,6 +2,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import ollama
+
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
@@ -10,8 +12,8 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.config import settings
 from app.db import Approval, AuditEvent, Decision, Outbox, Plan, Run, SessionLocal, engine
-from app.planner import model_available
 from app.runs import create_run, transition
 from app.schemas import ApprovalOut, DecisionIn, EventOut, PlanOut, RunCreate, RunOut, RunStatus
 
@@ -65,6 +67,17 @@ async def validation_error(request: Request, exc: RequestValidationError):
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(WEB_DIR / "index.html")
+
+
+def model_available() -> bool:
+    """Whether the planner's Ollama model is pulled. Other providers aren't checked locally."""
+    provider, _, model = settings.llm_model.partition(":")
+    if provider != "ollama":
+        return True
+    try:
+        return any(m.model == model for m in ollama.Client(timeout=3).list().models)
+    except Exception:
+        return False
 
 
 @app.get("/health")

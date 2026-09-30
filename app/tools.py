@@ -13,6 +13,7 @@ class Tool:
     args_model: type[BaseModel]
     result_model: type[BaseModel]
     fn: Callable[[BaseModel], BaseModel]
+    requires_approval: bool = False  # the run pauses for the operator before this tool runs
 
 
 class EchoArgs(BaseModel):
@@ -42,7 +43,6 @@ def approved_delivery_only(args: InboxArgs) -> InboxResult:
 
 TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
     Tool("text.echo", "Returns the given text unchanged.", EchoArgs, EchoResult, lambda args: EchoResult(text=args.text)),
-    Tool("inbox.send", "Delivers an approved message through the outbox.", InboxArgs, InboxResult, approved_delivery_only),
-    # Accept plans saved by the original planning-only worker.
-    Tool("echo", "Returns the given text unchanged.", EchoArgs, EchoResult, lambda args: EchoResult(text=args.text)),
+    Tool("inbox.send", "Delivers an approved message through the outbox.", InboxArgs, InboxResult, approved_delivery_only,
+         requires_approval=True),
 ]}

@@ -1,10 +1,13 @@
 """Checkpointed planning and operator review, followed by the durable worker dispatcher."""
 
+import json
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TypedDict
-from types import SimpleNamespace
 
+from langchain.chat_models import init_chat_model
+from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
@@ -12,12 +15,13 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
-from app import planner as ollama_planner
 from app.config import settings
-from app.db import Plan as SavedPlan, Run, SessionLocal, Step, ToolRegistry
+from app.db import Plan as SavedPlan, Run, SessionLocal, Step
 from app.runs import transition
-from app.schemas import Plan, PlanDraft, RunStatus
+from app.schemas import Plan, RunStatus
 from app.tools import TOOLS
+
+PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 
 
 class State(TypedDict, total=False):
@@ -26,33 +30,43 @@ class State(TypedDict, total=False):
     status: str
 
 
-def active_registry():
-    with SessionLocal() as db:
-        return [SimpleNamespace(name=tool.name, description=tool.description,
-                                argument_schema=tool.argument_schema, active=tool.active)
-                for tool in db.execute(select(ToolRegistry).where(ToolRegistry.active.is_(True))).scalars()]
+# --- the LLM call ---
+
+def tool_catalog() -> str:
+    return "\n".join(
+        f"- `{tool.name}`: {tool.description}"
+        + (" Needs operator approval, so use it at most once, as the final step." if tool.requires_approval else "")
+        + f"\n  args JSON schema: {json.dumps(tool.args_model.model_json_schema())}"
+        for tool in TOOLS.values()
+    )
 
 
 def call_llm(goal: str) -> Plan:
-    draft = ollama_planner.make_plan(goal, active_registry())
-    return Plan.model_validate({
-        "summary": draft.summary,
-        "steps": [{"id": f"s{index}", "purpose": step.summary,
-                   "tool": step.tool, "args": step.arguments, "depends_on": []}
-                  for index, step in enumerate(draft.steps, 1)],
-    })
+    pre = (PROMPTS_DIR / "planner_pre.md").read_text(encoding="utf-8").replace("{tools}", tool_catalog())
+    post = (PROMPTS_DIR / "planner_post.md").read_text(encoding="utf-8")
+    # reasoning=False turns thinking off and num_ctx/client_kwargs bound memory and time (ChatOllama options).
+    # json_schema makes the provider constrain the output to Plan.
+    llm = init_chat_model(settings.llm_model, temperature=0, reasoning=False,
+                          num_ctx=4096, client_kwargs={"timeout": 300})
+    return llm.with_structured_output(Plan, method="json_schema").invoke(
+        [SystemMessage(pre), HumanMessage(f"Goal:\n{goal}\n\n{post}")]
+    )
 
 
 def validate(plan: Plan) -> list[str]:
-    """Validate tools, argument schemas, unique IDs, and backward dependencies."""
+    """Deterministic checks the schema can't express. Dependencies must point backwards, so the plan is acyclic."""
+    if not plan.steps:
+        return [f"The goal can't be done with the available tools: {plan.summary or 'no reason given'}"]
     errors, earlier = [], set()
-    for step in plan.steps:
+    for position, step in enumerate(plan.steps, 1):
         if step.id in earlier:
             errors.append(f"step {step.id}: duplicate id")
         tool = TOOLS.get(step.tool)
         if tool is None:
             errors.append(f"step {step.id}: unknown tool {step.tool!r}")
         else:
+            if tool.requires_approval and position != len(plan.steps):
+                errors.append(f"step {step.id}: {step.tool} needs approval, so it can only be the final step")
             try:
                 tool.args_model.model_validate(step.args)
             except ValidationError as exc:
@@ -78,18 +92,9 @@ def planner(state: State) -> State:
         goal, expected_version = run.goal, run.state_version
 
     # The model call runs without a database transaction or row lock.
-    errors = []
     try:
         plan = call_llm(goal)
         errors = validate(plan)
-        if not errors:
-            draft = PlanDraft.model_validate({
-                "summary": plan.summary or "; ".join(step.purpose for step in plan.steps)[:1000],
-                "steps": [{"summary": step.purpose,
-                           "tool": "text.echo" if step.tool == "echo" else step.tool,
-                           "arguments": step.args} for step in plan.steps],
-            })
-            ollama_planner.validate_draft(draft, active_registry())
     except Exception as exc:
         errors = [f"{type(exc).__name__}: {exc}"[:1000]]
 
@@ -104,13 +109,14 @@ def planner(state: State) -> State:
                        event_type="PLANNING_FAILED", actor="worker", payload={"errors": errors},
                        error="; ".join(errors)[:2000])
         else:
-            saved = SavedPlan(run_id=run_id, summary=draft.summary, model=settings.ollama_model)
+            summary = plan.summary or "; ".join(step.purpose for step in plan.steps)[:1000]
+            saved = SavedPlan(run_id=run_id, summary=summary, model=settings.llm_model)
             db.add(saved)
             db.flush()
-            for position, step in enumerate(draft.steps, 1):
+            for position, step in enumerate(plan.steps, 1):
                 db.add(Step(plan_id=saved.id, run_id=run_id, position=position,
-                            summary=step.summary, tool=step.tool,
-                            arguments=step.arguments, status="PENDING"))
+                            summary=step.purpose, tool=step.tool,
+                            arguments=step.args, status="PENDING"))
             transition(db, run_id, RunStatus.PLAN_READY, expected_version=expected_version,
                        event_type="PLAN_SAVED", actor="worker", payload={"plan_id": str(saved.id)},
                        fields={"plan": plan.model_dump(), "plan_version": run.plan_version + 1}, commit=False)

@@ -1,11 +1,13 @@
 ## Output rules
 
-- Reply with a JSON object `{"summary": "...", "steps": [...]}` and nothing else.
-- Keep the summary to one sentence under 140 characters.
+- Reply with the plan only: a JSON object `{"summary": "...", "steps": [...]}` and nothing else.
+- `summary`: one sentence under 140 characters describing the plan.
 - Return 1 to 5 steps. Each step has:
-  - `summary`: one sentence under 80 characters saying what the step achieves.
+  - `id`: a short unique name, such as `s1`, `s2`.
+  - `purpose`: one sentence under 80 characters saying what the step achieves for the goal.
   - `tool`: the name of one tool from the list above. Never invent a tool.
-  - `arguments`: an object that matches that tool's args JSON schema exactly, with no extra keys. Values must be nonempty strings.
+  - `args`: an object that matches that tool's args JSON schema exactly, with no extra keys.
+  - `depends_on`: the ids of the steps whose results this step needs. Only earlier steps may be listed; use `[]` when there are none.
 - Use as few steps as the goal needs.
-- Use at most one `inbox.send`, and it must be the final step.
-- If the goal is unsupported, return an empty steps list and explain why in the summary.
+- A tool that needs operator approval may be used at most once, and only as the final step.
+- If the goal can't be done with the listed tools, return an empty `steps` list and explain why in `summary`.

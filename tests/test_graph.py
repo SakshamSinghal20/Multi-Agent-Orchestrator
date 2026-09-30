@@ -8,9 +8,9 @@ from app.runs import create_run, transition
 from app.schemas import Plan, RunStatus
 from app.worker import claim, process
 
-TWO_STEPS = {"steps": [
-    {"id": "s1", "purpose": "Say hello", "tool": "echo", "args": {"text": "hello"}, "depends_on": []},
-    {"id": "s2", "purpose": "Say it again", "tool": "echo", "args": {"text": "again"}, "depends_on": ["s1"]},
+TWO_STEPS = {"summary": "Say hello twice.", "steps": [
+    {"id": "s1", "purpose": "Say hello", "tool": "text.echo", "args": {"text": "hello"}, "depends_on": []},
+    {"id": "s2", "purpose": "Say it again", "tool": "text.echo", "args": {"text": "again"}, "depends_on": ["s1"]},
 ]}
 
 
@@ -50,11 +50,11 @@ def test_valid_plan_is_saved_and_graph_waits_for_review(db, graph, monkeypatch):
 
 @pytest.mark.parametrize("step, reason", [
     ({"tool": "rm_rf"}, "unknown tool 'rm_rf'"),
-    ({"args": {"txt": "hello"}}, "bad args for echo"),
+    ({"args": {"txt": "hello"}}, "bad args for text.echo"),
     ({"depends_on": ["s2"]}, "depends_on 's2' is not an earlier step"),
 ])
 def test_invalid_plan_fails_planning_with_reason(db, graph, monkeypatch, step, reason):
-    bad = {"steps": [{**TWO_STEPS["steps"][0], **step}, TWO_STEPS["steps"][1]]}
+    bad = {**TWO_STEPS, "steps": [{**TWO_STEPS["steps"][0], **step}, TWO_STEPS["steps"][1]]}
     fake_llm(monkeypatch, bad)
     run = plan_run(db, graph)
     assert (run.status, run.plan, run.plan_version) == ("PLANNING_FAILED", None, 0)
