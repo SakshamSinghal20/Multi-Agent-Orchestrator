@@ -17,10 +17,18 @@ def _required(name: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     database_url: str
-    llm_model: str  # "provider:model" for langchain's init_chat_model
+    ollama_base_url: str
+    ollama_model: str
+    inbox_url: str
+
+    @property
+    def llm_model(self) -> str:
+        return f"ollama:{self.ollama_model}"
 
 
 settings = Settings(
     database_url=_required("DATABASE_URL"),
-    llm_model=os.environ.get("LLM_MODEL", "").strip() or "ollama:qwen3.5:9b",
+    ollama_base_url=os.environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").rstrip("/"),
+    ollama_model=os.environ.get("OLLAMA_MODEL", "qwen3.5:4b"),
+    inbox_url=os.environ.get("INBOX_URL", "http://127.0.0.1:8001").rstrip("/"),
 )
