@@ -13,7 +13,7 @@ from sqlalchemy.orm import selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import settings
-from app.db import Approval, AuditEvent, Decision, Outbox, Plan, Run, SessionLocal, engine
+from app.db import Approval, AuditEvent, Decision, Plan, Run, SessionLocal, engine
 from app.runs import create_run, transition
 from app.schemas import ApprovalOut, DecisionIn, EventOut, PlanOut, RunCreate, RunOut, RunStatus
 
@@ -175,9 +175,6 @@ def approval_decision(run_id: uuid.UUID, approval_id: uuid.UUID, body: DecisionI
     approval.status = "APPROVED" if body.decision == "approve" else "REJECTED"
     approval.decided_at = datetime.now(timezone.utc)
     target = RunStatus.EXECUTING if body.decision == "approve" else RunStatus.REJECTED
-    if body.decision == "reject":
-        outbox = db.execute(select(Outbox).where(Outbox.approval_id == approval_id)).scalar_one()
-        outbox.status = "CANCELLED"
     db.add(Decision(run_id=run_id, kind="approval", value=body.decision, state_version=run.state_version + 1))
     transition(db, run_id, target, expected_version=run.state_version,
                event_type="SEND_APPROVED" if body.decision == "approve" else "SEND_REJECTED",

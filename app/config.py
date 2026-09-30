@@ -18,11 +18,9 @@ def _required(name: str) -> str:
 class Settings:
     database_url: str
     llm_model: str  # "provider:model" for langchain's init_chat_model
-    inbox_url: str
 
 
 settings = Settings(
     database_url=_required("DATABASE_URL"),
     llm_model=os.environ.get("LLM_MODEL", "").strip() or "ollama:qwen3.5:9b",
-    inbox_url=os.environ.get("INBOX_URL", "http://127.0.0.1:8001").rstrip("/"),
 )

@@ -1,18 +1,17 @@
 import uuid
+from dataclasses import replace
 from datetime import timedelta
 
-import httpx
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app.db import Approval, AuditEvent, InboxDelivery, Outbox, Plan, Run, Step
-from app.inbox import app as inbox_app
+from app.db import Approval, AuditEvent, InboxDelivery, Plan, Run, Step
 from app.main import app as api_app
 from app.schemas import Plan as PlanSchema
-from app.worker import Worker, utcnow
+from app.tools import TOOLS, Call, InboxArgs
+from app.worker import MAX_ATTEMPTS, Worker, utcnow
 
 api = TestClient(api_app)
-inbox = TestClient(inbox_app)
 
 
 def plan(goal=None):
@@ -50,7 +49,6 @@ def approve(run_id, approval_id):
 
 def test_complete_run_is_saved_and_sent_once(db, monkeypatch):
     monkeypatch.setattr("app.graph.call_llm", plan)
-    monkeypatch.setattr("app.worker.httpx.post", lambda url, json, timeout: inbox.post("/deliveries", json=json))
     before = db.scalar(select(func.count()).select_from(Run))
     first = make_run()
     second = make_run()
@@ -84,12 +82,9 @@ def test_complete_run_is_saved_and_sent_once(db, monkeypatch):
     assert api.get(f"/api/v1/runs/{run_id}").json()["status"] == "COMPLETED"
     assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run_id))) == 1
     assert [s.status for s in db.execute(select(Step).where(Step.run_id == uuid.UUID(run_id)).order_by(Step.position)).scalars()] == ["COMPLETED", "COMPLETED"]
-    outbox = db.execute(select(Outbox).where(Outbox.run_id == uuid.UUID(run_id))).scalar_one()
-    assert outbox.status == "DELIVERED"
-    duplicate = inbox.post("/deliveries", json={
-        "delivery_key": str(outbox.delivery_key), "run_id": run_id, "message": "hello",
-    })
-    assert duplicate.status_code == 200
+    send_step = db.execute(select(Step).where(Step.run_id == uuid.UUID(run_id), Step.tool == "inbox.send")).scalar_one()
+    repeat = TOOLS["inbox.send"].fn(InboxArgs(message="hello"), Call(run_id=uuid.UUID(run_id), step_id=send_step.id))
+    assert repeat.delivery_key == str(send_step.id)
     assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run_id))) == 1
 
 
@@ -120,37 +115,56 @@ def test_rejecting_plan_or_send_prevents_delivery(db, monkeypatch):
     assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run["id"]))) == 0
 
 
-def test_timeout_after_acceptance_retries_same_delivery_key(db, monkeypatch):
+def run_to_approved_send(monkeypatch):
     monkeypatch.setattr("app.graph.call_llm", plan)
     worker = Worker()
     run = make_run()
-    worker.tick(uuid.UUID(run["id"]))
+    run_id = uuid.UUID(run["id"])
+    worker.tick(run_id)
     confirm(run["id"])
-    worker.tick(uuid.UUID(run["id"]))
-    worker.tick(uuid.UUID(run["id"]))
+    worker.tick(run_id)  # echo
+    worker.tick(run_id)  # approval requested
     approval = api.get(f"/api/v1/runs/{run['id']}/approvals").json()[0]
     approve(run["id"], approval["id"])
+    return worker, run_id
+
+
+def test_failed_tool_call_is_retried_and_sends_once(db, monkeypatch):
+    worker, run_id = run_to_approved_send(monkeypatch)
+    real = TOOLS["inbox.send"]
     calls = 0
 
-    def flaky_post(url, json, timeout):
+    def delivered_then_lost_reply(args, call):
         nonlocal calls
         calls += 1
-        response = inbox.post("/deliveries", json=json)
+        result = real.fn(args, call)
         if calls == 1:
-            raise httpx.ReadTimeout("reply lost")
-        return response
+            raise TimeoutError("reply lost")
+        return result
 
-    monkeypatch.setattr("app.worker.httpx.post", flaky_post)
-    worker.tick(uuid.UUID(run["id"]))
-    assert api.get(f"/api/v1/runs/{run['id']}").json()["status"] == "EXECUTING"
-    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run["id"]))) == 1
-    outbox = db.execute(select(Outbox).where(Outbox.run_id == uuid.UUID(run["id"]))).scalar_one()
-    outbox.next_attempt_at = utcnow() - timedelta(seconds=1)
-    db.commit()
-    worker.tick(uuid.UUID(run["id"]))
+    monkeypatch.setitem(TOOLS, "inbox.send", replace(real, fn=delivered_then_lost_reply))
+    worker.tick(run_id)
+    assert api.get(f"/api/v1/runs/{run_id}").json()["status"] == "EXECUTING"
+    worker.tick(run_id)
     assert calls == 2
-    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == uuid.UUID(run["id"]))) == 1
-    assert api.get(f"/api/v1/runs/{run['id']}").json()["status"] == "COMPLETED"
+    assert api.get(f"/api/v1/runs/{run_id}").json()["status"] == "COMPLETED"
+    assert db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == run_id)) == 1
+
+
+def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
+    worker, run_id = run_to_approved_send(monkeypatch)
+
+    def always_down(args, call):
+        raise ConnectionError("inbox is down")
+
+    monkeypatch.setitem(TOOLS, "inbox.send", replace(TOOLS["inbox.send"], fn=always_down))
+    for _ in range(MAX_ATTEMPTS):
+        worker.tick(run_id)
+    saved = api.get(f"/api/v1/runs/{run_id}").json()
+    assert saved["status"] == "EXECUTION_FAILED"
+    assert "inbox is down" in saved["error"]
+    step = db.execute(select(Step).where(Step.run_id == run_id, Step.tool == "inbox.send")).scalar_one()
+    assert (step.status, step.attempts) == ("FAILED", MAX_ATTEMPTS)
 
 
 def test_planning_error_is_persisted(db, monkeypatch):

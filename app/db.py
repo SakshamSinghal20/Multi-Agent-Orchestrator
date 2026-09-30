@@ -82,6 +82,7 @@ class Step(Base):
     status: Mapped[str] = mapped_column(Text)
     result: Mapped[dict | None] = mapped_column(JSONB)
     error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
 
 
 class Decision(Base):
@@ -105,22 +106,6 @@ class Approval(Base):
     status: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     decided_at: Mapped[datetime | None] = mapped_column()
-
-
-class Outbox(Base):
-    __tablename__ = "outbox"
-
-    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
-    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
-    step_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("steps.id"), unique=True)
-    approval_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("approvals.id"), unique=True)
-    delivery_key: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), unique=True)
-    payload: Mapped[dict] = mapped_column(JSONB)
-    status: Mapped[str] = mapped_column(Text)
-    attempts: Mapped[int] = mapped_column(Integer)
-    next_attempt_at: Mapped[datetime | None] = mapped_column()
-    last_error: Mapped[str | None] = mapped_column(Text)
-    delivered_at: Mapped[datetime | None] = mapped_column()
 
 
 class InboxDelivery(Base):

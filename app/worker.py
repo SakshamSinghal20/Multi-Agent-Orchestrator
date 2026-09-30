@@ -5,18 +5,19 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
-import httpx
 from sqlalchemy import or_, select
 from langgraph.types import Command
 
-from app.config import settings
-from app.db import Approval, Outbox, Run, SessionLocal, Step
+from app.db import Approval, Run, SessionLocal, Step
 from app.graph import build_graph, open_checkpointer
 from app.runs import append_event, transition
 from app.schemas import RunStatus
+from app.tools import TOOLS, Call
 
 log = logging.getLogger(__name__)
 LEASE_SECONDS = 360
+# ponytail: failed tool calls retry on the next ticks with no backoff; add backoff when real external tools arrive.
+MAX_ATTEMPTS = 3
 WORKER_ID = f"worker-{uuid.uuid4()}"
 
 
@@ -65,10 +66,10 @@ class Worker:
         try:
             self.process(run_id)
         except Exception:
+            # The lease is kept, so the run is retried only after it expires instead of in a tight loop.
             log.exception("Worker failed while processing run %s", run_id)
             raise
-        finally:
-            self.release(run_id)
+        self.release(run_id)
         return True
 
     def process(self, run_id: uuid.UUID) -> None:
@@ -103,91 +104,74 @@ class Worker:
                 checkpointer.setup()
                 invoke(build_graph(checkpointer))
 
+    @staticmethod
+    def next_step(db, run_id: uuid.UUID) -> Step | None:
+        return db.execute(select(Step).where(Step.run_id == run_id, Step.status == "PENDING")
+                          .order_by(Step.position).limit(1)).scalar_one_or_none()
+
     def execute_next(self, run_id: uuid.UUID) -> None:
         with SessionLocal() as db:
             run = db.get(Run, run_id)
             if run is None or run.status != RunStatus.EXECUTING or run.lease_owner != self.worker_id:
                 return
-            step = db.execute(
-                select(Step).where(Step.run_id == run_id, Step.status == "PENDING")
-                .order_by(Step.position).limit(1)
-            ).scalar_one_or_none()
+            step = self.next_step(db, run_id)
             if step is None:
                 transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
                            event_type="RUN_COMPLETED", actor="worker")
                 return
-            if step.tool == "text.echo":
-                step.result = {"text": step.arguments["text"]}
-                step.status = "COMPLETED"
-                append_event(db, run_id, "STEP_COMPLETED", "worker", {"step_id": str(step.id), "result": step.result})
-                remaining = db.execute(select(Step.id).where(
-                    Step.run_id == run_id, Step.status == "PENDING", Step.id != step.id
-                ).limit(1)).first()
-                if remaining is None:
-                    transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
-                               event_type="RUN_COMPLETED", actor="worker", commit=False)
-                db.commit()
-                return
-            if step.tool != "inbox.send":
+            tool = TOOLS.get(step.tool)
+            if tool is None:
                 transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
-                           event_type="EXECUTION_FAILED", actor="worker", error=f"Unsupported tool {step.tool}")
+                           event_type="EXECUTION_FAILED", actor="worker", error=f"Unknown tool {step.tool}")
                 return
-            approval = db.execute(select(Approval).where(Approval.step_id == step.id)).scalar_one_or_none()
-            if approval is None:
-                approval = Approval(run_id=run_id, step_id=step.id,
-                                    payload={"message": step.arguments["message"]}, status="PENDING")
-                db.add(approval)
-                db.flush()
-                db.add(Outbox(run_id=run_id, step_id=step.id, approval_id=approval.id,
-                              delivery_key=uuid.uuid4(), payload=approval.payload,
-                              status="PENDING", attempts=0))
-                transition(db, run_id, RunStatus.AWAITING_APPROVAL, expected_version=run.state_version,
-                           event_type="APPROVAL_REQUESTED", actor="worker",
-                           payload={"approval_id": str(approval.id)}, commit=False)
-                db.commit()
-                return
-            if approval.status != "APPROVED":
-                return
-            outbox = db.execute(select(Outbox).where(Outbox.step_id == step.id)).scalar_one()
-            if outbox.next_attempt_at and outbox.next_attempt_at > utcnow():
-                return
-            delivery_key = outbox.delivery_key
-            message = outbox.payload["message"]
-            db.rollback()  # Do not hold a transaction over HTTP.
+            if tool.requires_approval:
+                approval = db.execute(select(Approval).where(Approval.step_id == step.id)).scalar_one_or_none()
+                if approval is None:
+                    approval = Approval(run_id=run_id, step_id=step.id, payload=step.arguments, status="PENDING")
+                    db.add(approval)
+                    db.flush()
+                    transition(db, run_id, RunStatus.AWAITING_APPROVAL, expected_version=run.state_version,
+                               event_type="APPROVAL_REQUESTED", actor="worker",
+                               payload={"approval_id": str(approval.id)}, commit=False)
+                    db.commit()
+                    return
+                if approval.status != "APPROVED":
+                    return
+            step_id, arguments = step.id, step.arguments
 
+        # The tool runs outside any transaction. Its Call carries the step id as the idempotency key.
         try:
-            response = httpx.post(f"{settings.inbox_url}/deliveries", json={
-                "delivery_key": str(delivery_key), "run_id": str(run_id), "message": message,
-            }, timeout=10)
-            response.raise_for_status()
-            delivery_id = response.json()["id"]
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
-            with SessionLocal() as db:
-                outbox = db.execute(select(Outbox).where(Outbox.delivery_key == delivery_key)).scalar_one()
-                outbox.attempts += 1
-                outbox.last_error = str(exc)[:500]
-                outbox.next_attempt_at = utcnow() + timedelta(seconds=min(60, 2 ** min(outbox.attempts, 6)))
-                append_event(db, run_id, "DELIVERY_RETRY", "worker", {"attempt": outbox.attempts,
-                             "error": outbox.last_error})
-                db.commit()
+            args = tool.args_model.model_validate(arguments)
+            result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id))).model_dump()
+        except Exception as exc:
+            self.record_failure(run_id, step_id, exc)
             return
 
         with SessionLocal() as db:
-            run = db.get(Run, run_id)
+            run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
             if run.status != RunStatus.EXECUTING or run.lease_owner != self.worker_id:
                 return
-            step = db.execute(select(Step).where(Step.run_id == run_id, Step.status == "PENDING")
-                              .order_by(Step.position).limit(1)).scalar_one()
-            outbox = db.execute(select(Outbox).where(Outbox.delivery_key == delivery_key)).scalar_one()
-            step.status = "COMPLETED"
-            step.result = {"delivery_id": delivery_id, "delivery_key": str(delivery_key)}
-            outbox.status = "DELIVERED"
-            outbox.attempts += 1
-            outbox.last_error = None
-            outbox.delivered_at = utcnow()
-            append_event(db, run_id, "STEP_COMPLETED", "worker", {"step_id": str(step.id), "result": step.result})
-            transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
-                       event_type="RUN_COMPLETED", actor="worker", commit=False)
+            step = db.get(Step, step_id)
+            step.status, step.result, step.error = "COMPLETED", result, None
+            step.attempts += 1
+            append_event(db, run_id, "STEP_COMPLETED", "worker", {"step_id": str(step_id), "result": result})
+            if self.next_step(db, run_id) is None:
+                transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
+                           event_type="RUN_COMPLETED", actor="worker", commit=False)
+            db.commit()
+
+    def record_failure(self, run_id: uuid.UUID, step_id: uuid.UUID, exc: Exception) -> None:
+        with SessionLocal() as db:
+            run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
+            step = db.get(Step, step_id)
+            step.attempts += 1
+            step.error = f"{type(exc).__name__}: {exc}"[:500]
+            append_event(db, run_id, "STEP_FAILED", "worker",
+                         {"step_id": str(step_id), "attempt": step.attempts, "error": step.error})
+            if step.attempts >= MAX_ATTEMPTS:
+                step.status = "FAILED"
+                transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
+                           event_type="EXECUTION_FAILED", actor="worker", error=step.error, commit=False)
             db.commit()
 
 
