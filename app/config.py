@@ -18,9 +18,22 @@ def _required(name: str) -> str:
 class Settings:
     database_url: str
     llm_model: str  # "provider:model" for langchain's init_chat_model
+    # Where notify.email sends. The defaults point at Mailpit from compose.yaml; set a user to log in over STARTTLS.
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    smtp_password: str
+    smtp_from: str
+    notify_email: str
 
 
 settings = Settings(
     database_url=_required("DATABASE_URL"),
     llm_model=os.environ.get("LLM_MODEL", "").strip() or "ollama:qwen3.5:9b",
+    smtp_host=os.environ.get("SMTP_HOST", "").strip() or "127.0.0.1",
+    smtp_port=int(os.environ.get("SMTP_PORT", "").strip() or 1025),
+    smtp_user=os.environ.get("SMTP_USER", "").strip(),
+    smtp_password=os.environ.get("SMTP_PASSWORD", "").strip(),
+    smtp_from=os.environ.get("SMTP_FROM", "").strip() or "orchestrator@localhost",
+    notify_email=os.environ.get("NOTIFY_EMAIL", "").strip() or "me@localhost",
 )

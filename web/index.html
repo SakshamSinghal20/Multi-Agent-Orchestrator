@@ -49,12 +49,12 @@
 <body>
 <main>
   <h1>Multi-Agent Task Orchestrator</h1>
-  <p class="muted">Describe a goal using the local text and inbox tools. Review the plan before it runs, then approve any step that needs it.</p>
+  <p class="muted">Name a product to hunt for. The orchestrator searches Indian stores, ranks the offers, and emails you the best ones. Review the plan before it runs, and approve the email before it goes out.</p>
 
   <form id="goal-form" novalidate>
     <label for="goal">Goal</label>
     <textarea id="goal" name="goal" maxlength="2000" required aria-describedby="goal-help goal-error"
-      placeholder="e.g. Echo 'hello', then send 'hello' to the local inbox."></textarea>
+      placeholder="e.g. Find the cheapest Sony WH-1000XM5 in India and email me the best 3 offers."></textarea>
     <div id="goal-help" class="muted">10–2000 characters.</div>
     <p id="goal-error" class="error" role="alert"></p>
     <button id="submit" type="submit">Submit goal</button>
@@ -217,7 +217,9 @@ function renderApproval(plan, run) {
   $("approval-section").hidden = run.status !== "AWAITING_APPROVAL" || !step;
   if (!step) return;
   $("approval-step").textContent = `${step.summary} (${step.tool})`;
-  $("approval-payload").textContent = JSON.stringify(step.arguments, null, 2);
+  // What the step works on: its arguments, plus the results of the steps it depends on (e.g. the ranked offers).
+  const input = Object.fromEntries(plan.steps.filter(s => step.depends_on.includes(s.step_key)).map(s => [s.step_key, s.result]));
+  $("approval-payload").textContent = JSON.stringify({ arguments: step.arguments, input }, null, 2);
 }
 
 async function decide(path, decision, errorId, buttons) {

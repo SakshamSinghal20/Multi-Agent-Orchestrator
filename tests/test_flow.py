@@ -1,38 +1,71 @@
 import uuid
 from dataclasses import replace
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app import graph as graph_module
-from app.db import AuditEvent, InboxDelivery, Plan, Run, Step
+from app import graph as graph_module, stores, tools as tools_module
+from app.db import AuditEvent, Notification, Plan, Run, Step
 from app.main import app as api_app
 from app.schemas import Plan as PlanSchema
-from app.tools import TOOLS, Call, InboxArgs
+from app.tools import TOOLS, Call, EmailArgs
 from app.worker import Worker, utcnow
 
 api = TestClient(api_app)
+FIXTURES = Path(__file__).parent / "fixtures"
+GOAL = "Find the cheapest Sony WH-1000XM5 in India and email me the best 3 offers"
 
 
 def plan(goal=None, tools=None):
     return PlanSchema.model_validate({
-        "summary": "Echo the message and send it to the local inbox.",
+        "summary": "Search the stores, rank the offers, and email the best three.",
         "steps": [
-            {"id": "s1", "purpose": "Echo hello", "tool": "text.echo", "args": {"text": "hello"}, "depends_on": []},
-            {"id": "s2", "purpose": "Send hello", "tool": "inbox.send", "args": {"message": "hello"}, "depends_on": ["s1"]},
+            {"id": "s1", "purpose": "Search the stores", "tool": "stores.search",
+             "args": {"product": "Sony WH-1000XM5"}, "depends_on": []},
+            {"id": "s2", "purpose": "Rank the offers", "tool": "offers.compare",
+             "args": {"product": "Sony WH-1000XM5", "top": 3}, "depends_on": ["s1"]},
+            {"id": "s3", "purpose": "Email the best offers", "tool": "notify.email",
+             "args": {"subject": "Sony WH-1000XM5 deals"}, "depends_on": ["s2"]},
         ],
     })
 
 
+class FakeSMTP:
+    """Stands in for smtplib.SMTP: records what was sent."""
+    sent: list = []
+
+    def __init__(self, host, port, timeout):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def send_message(self, message):
+        FakeSMTP.sent.append(message)
+
+
 @pytest.fixture(autouse=True)
-def fake_llm_and_no_retry_wait(monkeypatch):
+def fakes(monkeypatch):
     monkeypatch.setattr(graph_module, "call_llm", plan)
     monkeypatch.setattr(graph_module, "RETRY_DELAY_SECONDS", 0)
+    # Each store answers with its saved search page instead of the network.
+    monkeypatch.setattr(stores, "fetch_http", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text())
+    monkeypatch.setattr(stores, "fetch_browser", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text())
+    monkeypatch.setattr(tools_module.smtplib, "SMTP", FakeSMTP)
+    FakeSMTP.sent = []
 
 
-def make_run(goal="Echo hello, then send hello to the local inbox"):
+def store_of(url):
+    return next(name for name in stores.STORES if name in url)
+
+
+def make_run(goal=GOAL):
     response = api.post("/api/v1/runs", json={"goal": goal})
     assert response.status_code == 201, response.text
     return uuid.UUID(response.json()["id"])
@@ -47,8 +80,9 @@ def decide(run_id, decision, expected_version=None):
     return api.post(f"/api/v1/runs/{run_id}/decision", json={"decision": decision, "expected_version": version})
 
 
-def deliveries(db, run_id):
-    return db.scalar(select(func.count()).select_from(InboxDelivery).where(InboxDelivery.run_id == run_id))
+def emails(db, run_id):
+    return db.scalar(select(func.count()).select_from(Notification)
+                     .where(Notification.run_id == run_id, Notification.sent_at.is_not(None)))
 
 
 def steps(db, run_id):
@@ -61,7 +95,7 @@ def run_to_approval(worker=None):
     run_id = make_run()
     worker.tick(run_id)            # plan -> PLAN_READY
     assert decide(run_id, "confirm").status_code == 200
-    worker.tick(run_id)            # echo runs, then the send waits -> AWAITING_APPROVAL
+    worker.tick(run_id)            # search and compare run, then the email waits -> AWAITING_APPROVAL
     return worker, run_id
 
 
@@ -75,7 +109,7 @@ def test_complete_run_pauses_twice_and_sends_once(db):
     run_id = first
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "PLAN_READY"
-    assert len(api.get(f"/api/v1/runs/{run_id}/plan").json()["steps"]) == 2
+    assert len(api.get(f"/api/v1/runs/{run_id}/plan").json()["steps"]) == 3
 
     confirmed = decide(run_id, "confirm")
     assert confirmed.status_code == 200 and confirmed.json()["status"] == "EXECUTING"
@@ -83,9 +117,17 @@ def test_complete_run_pauses_twice_and_sends_once(db):
 
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "AWAITING_APPROVAL"
-    echo, send = steps(db, run_id)
-    assert (echo.status, echo.result, send.status) == ("COMPLETED", {"text": "hello"}, "AWAITING_APPROVAL")
-    assert deliveries(db, run_id) == 0
+    search, compare, send = steps(db, run_id)
+    assert (search.status, compare.status, send.status) == ("COMPLETED", "COMPLETED", "AWAITING_APPROVAL")
+    assert {offer["store"] for offer in search.result["offers"]} == set(stores.STORES)
+    # compare got the search result: only WH-1000XM5 offers, cheapest first (from the saved pages).
+    ranked = compare.result["offers"]
+    assert [o["price_inr"] for o in ranked] == sorted(o["price_inr"] for o in ranked) and len(ranked) == 3
+    assert all("1000XM5" in o["name"].upper().replace("WH1000", "WH-1000") for o in ranked)
+    approval = db.execute(select(AuditEvent).where(AuditEvent.run_id == run_id,
+                                                   AuditEvent.event_type == "APPROVAL_REQUESTED")).scalar_one()
+    assert approval.payload["input"] == compare.result  # the operator sees what will be emailed
+    assert emails(db, run_id) == 0
 
     approved = decide(run_id, "approve")
     assert approved.status_code == 200
@@ -93,34 +135,36 @@ def test_complete_run_pauses_twice_and_sends_once(db):
 
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "COMPLETED"
-    assert [s.status for s in steps(db, run_id)] == ["COMPLETED", "COMPLETED"]
-    assert deliveries(db, run_id) == 1
+    assert [s.status for s in steps(db, run_id)] == ["COMPLETED"] * 3
+    assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
+    assert FakeSMTP.sent[0]["Subject"] == "Sony WH-1000XM5 deals"
+    assert ranked[0]["url"] in FakeSMTP.sent[0].get_content()
     assert db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id)
                       .order_by(AuditEvent.sequence)).scalars().all() == [
-        "RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED", "PLAN_CONFIRMED", "STEP_COMPLETED",
+        "RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED", "PLAN_CONFIRMED", "STEP_COMPLETED", "STEP_COMPLETED",
         "APPROVAL_REQUESTED", "STEP_APPROVED", "STEP_COMPLETED", "RUN_COMPLETED",
     ]
 
-    # Calling the tool again for the same step (a retry after a crash) delivers nothing new.
-    send = steps(db, run_id)[1]
-    TOOLS["inbox.send"].fn(InboxArgs(message="hello"), Call(run_id=run_id, step_id=send.id))
-    assert deliveries(db, run_id) == 1
+    # Calling the tool again for the same step (a retry after a crash) sends nothing new.
+    send = steps(db, run_id)[2]
+    TOOLS["notify.email"].fn(EmailArgs(subject="again"), Call(run_id=run_id, step_id=send.id, input=compare.result))
+    assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
 
 
-def test_rejecting_the_plan_or_the_step_prevents_delivery(db):
+def test_rejecting_the_plan_or_the_step_sends_nothing(db):
     worker = Worker()
     run_id = make_run("Prepare a message but do not send it")
     worker.tick(run_id)
     rejected = decide(run_id, "reject")
     assert rejected.status_code == 200 and rejected.json()["status"] == "REJECTED"
     assert worker.claim(run_id) is None  # rejected runs are never picked up again
-    assert deliveries(db, run_id) == 0
+    assert emails(db, run_id) == 0
 
     worker, run_id = run_to_approval(worker)
     rejected = decide(run_id, "reject")
     assert rejected.status_code == 200 and rejected.json()["status"] == "REJECTED"
-    assert steps(db, run_id)[1].status == "REJECTED"
-    assert deliveries(db, run_id) == 0
+    assert steps(db, run_id)[2].status == "REJECTED"
+    assert emails(db, run_id) == 0
 
 
 def test_decision_must_match_the_pause(db):
@@ -136,7 +180,7 @@ def test_decision_must_match_the_pause(db):
 def test_failed_tool_call_is_retried_and_sends_once(db, monkeypatch):
     worker, run_id = run_to_approval()
     decide(run_id, "approve")
-    real = TOOLS["inbox.send"]
+    real = TOOLS["notify.email"]
     calls = 0
 
     def delivered_then_lost_reply(args, call):
@@ -147,12 +191,12 @@ def test_failed_tool_call_is_retried_and_sends_once(db, monkeypatch):
             raise TimeoutError("reply lost")
         return result
 
-    monkeypatch.setitem(TOOLS, "inbox.send", replace(real, fn=delivered_then_lost_reply))
+    monkeypatch.setitem(TOOLS, "notify.email", replace(real, fn=delivered_then_lost_reply))
     worker.tick(run_id)
     assert calls == 2
     assert run_json(run_id)["status"] == "COMPLETED"
-    assert deliveries(db, run_id) == 1
-    assert steps(db, run_id)[1].attempts == 2
+    assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
+    assert steps(db, run_id)[2].attempts == 2
 
 
 def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
@@ -160,14 +204,14 @@ def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
     decide(run_id, "approve")
 
     def always_down(args, call):
-        raise ConnectionError("inbox is down")
+        raise ConnectionError("mail server is down")
 
-    monkeypatch.setitem(TOOLS, "inbox.send", replace(TOOLS["inbox.send"], fn=always_down))
+    monkeypatch.setitem(TOOLS, "notify.email", replace(TOOLS["notify.email"], fn=always_down))
     worker.tick(run_id)
     saved = run_json(run_id)
     assert saved["status"] == "EXECUTION_FAILED"
-    assert "inbox is down" in saved["error"]
-    send = steps(db, run_id)[1]
+    assert "mail server is down" in saved["error"]
+    send = steps(db, run_id)[2]
     assert (send.status, send.attempts) == ("FAILED", graph_module.MAX_ATTEMPTS)
 
 

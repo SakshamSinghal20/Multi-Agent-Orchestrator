@@ -1,18 +1,21 @@
 from app.graph import validate
 from app.schemas import Plan
 
-ECHO = {"tool": "text.echo", "args": {"text": "hello"}}
-SEND = {"tool": "inbox.send", "args": {"message": "hello"}}
+SEARCH = {"tool": "stores.search", "args": {"product": "Sony WH-1000XM5"}}
+COMPARE = {"tool": "offers.compare", "args": {"product": "Sony WH-1000XM5"}}
+EMAIL = {"tool": "notify.email", "args": {"subject": "Deals"}}
 
 
 def plan(*steps, summary="Test plan"):
+    """Each step depends on the one before it unless it says otherwise."""
     return Plan.model_validate({"summary": summary, "steps": [
-        {"id": f"s{i}", "purpose": "A step", "depends_on": [], **step} for i, step in enumerate(steps, 1)
+        {"id": f"s{i}", "purpose": "A step", "depends_on": [f"s{i - 1}"] if i > 1 else [], **step}
+        for i, step in enumerate(steps, 1)
     ]})
 
 
 def test_valid_plan_has_no_errors():
-    assert validate(plan(ECHO, SEND)) == []
+    assert validate(plan(SEARCH, COMPARE, EMAIL)) == []
 
 
 def test_empty_plan_explains_why():
@@ -22,13 +25,19 @@ def test_empty_plan_explains_why():
 
 
 def test_approval_tool_must_be_the_final_step():
-    assert validate(plan(SEND, ECHO)) == ["step s1: inbox.send needs approval, so it can only be the final step"]
+    assert "step s3: notify.email needs approval, so it can only be the final step" in validate(
+        plan(SEARCH, COMPARE, EMAIL, {**EMAIL, "depends_on": ["s2"]}))
 
 
-def test_approval_tool_can_only_be_used_once():
-    assert validate(plan(SEND, SEND)) == ["step s1: inbox.send needs approval, so it can only be the final step"]
+def test_step_must_depend_on_the_tool_it_reads():
+    assert validate(plan(SEARCH, {**COMPARE, "depends_on": []})) == [
+        "step s2: offers.compare reads the stores.search result, so it must depend on that step"
+    ]
+    assert validate(plan(SEARCH, EMAIL)) == [
+        "step s2: notify.email reads the offers.compare result, so it must depend on that step"
+    ]
 
 
 def test_bad_args_are_reported():
-    [error] = validate(plan({"tool": "inbox.send", "args": {"url": "https://example.com"}}))
-    assert error.startswith("step s1: bad args for inbox.send")
+    [error] = validate(plan({"tool": "stores.search", "args": {"product": "x", "stores": ["croma"]}}))
+    assert error.startswith("step s1: bad args for stores.search")

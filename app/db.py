@@ -86,11 +86,14 @@ class Step(Base):
     attempts: Mapped[int] = mapped_column(Integer, server_default="0")
 
 
-class InboxDelivery(Base):
-    __tablename__ = "inbox_deliveries"
+class Notification(Base):
+    __tablename__ = "notifications"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
-    delivery_key: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), unique=True)
+    step_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), unique=True)  # one email per step
     run_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
-    message: Mapped[str] = mapped_column(Text)
+    to_address: Mapped[str] = mapped_column(Text)
+    subject: Mapped[str] = mapped_column(Text)
+    body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    sent_at: Mapped[datetime | None]

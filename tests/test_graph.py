@@ -8,9 +8,9 @@ from app.runs import create_run, transition
 from app.schemas import Plan, RunStatus
 from app.worker import Worker
 
-TWO_STEPS = {"summary": "Say hello twice.", "steps": [
-    {"id": "s1", "purpose": "Say hello", "tool": "text.echo", "args": {"text": "hello"}, "depends_on": []},
-    {"id": "s2", "purpose": "Say it again", "tool": "text.echo", "args": {"text": "again"}, "depends_on": ["s1"]},
+TWO_STEPS = {"summary": "Search and rank.", "steps": [
+    {"id": "s1", "purpose": "Search", "tool": "stores.search", "args": {"product": "Sony WH-1000XM5"}, "depends_on": []},
+    {"id": "s2", "purpose": "Rank", "tool": "offers.compare", "args": {"product": "Sony WH-1000XM5"}, "depends_on": ["s1"]},
 ]}
 
 
@@ -30,7 +30,7 @@ def fake_llm(monkeypatch, plan: dict | Exception):
 
 
 def plan_run(db, graph, run=None):
-    run = run or create_run(db, "Say hello twice")
+    run = run or create_run(db, "Find the cheapest Sony WH-1000XM5")
     assert Worker(graph=graph).tick(run.id)
     return db.get(Run, run.id, populate_existing=True)
 
@@ -44,10 +44,11 @@ def test_valid_plan_is_saved_and_graph_waits_for_review(db, graph, monkeypatch):
     run = plan_run(db, graph)
     assert (run.status, run.plan_version, run.error) == ("PLAN_READY", 1, None)
     saved = db.execute(select(SavedPlan).where(SavedPlan.run_id == run.id)).scalar_one()
-    assert (saved.version, saved.summary) == (1, "Say hello twice.")
+    assert (saved.version, saved.summary) == (1, "Search and rank.")
     steps = db.execute(select(Step).where(Step.plan_id == saved.id).order_by(Step.position)).scalars().all()
     assert [(s.step_key, s.tool, s.arguments, s.depends_on) for s in steps] == [
-        ("s1", "text.echo", {"text": "hello"}, []), ("s2", "text.echo", {"text": "again"}, ["s1"]),
+        ("s1", "stores.search", {"product": "Sony WH-1000XM5"}, []),
+        ("s2", "offers.compare", {"product": "Sony WH-1000XM5"}, ["s1"]),
     ]
     assert event_types(db, run.id) == ["RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED"]
     plan_saved = db.execute(select(AuditEvent).where(AuditEvent.run_id == run.id, AuditEvent.event_type == "PLAN_SAVED")).scalar_one()
@@ -57,7 +58,7 @@ def test_valid_plan_is_saved_and_graph_waits_for_review(db, graph, monkeypatch):
 
 @pytest.mark.parametrize("step, reason", [
     ({"tool": "rm_rf"}, "unknown tool 'rm_rf'"),
-    ({"args": {"txt": "hello"}}, "bad args for text.echo"),
+    ({"args": {"query": "hello"}}, "bad args for stores.search"),
     ({"depends_on": ["s2"]}, "depends_on 's2' is not an earlier step"),
 ])
 def test_invalid_plan_fails_planning_with_reason(db, graph, monkeypatch, step, reason):
@@ -78,13 +79,13 @@ def test_llm_error_fails_planning(db, graph, monkeypatch):
 
 def test_run_left_in_planning_by_a_crash_is_planned(db, graph, monkeypatch):
     fake_llm(monkeypatch, TWO_STEPS)
-    run = create_run(db, "Say hello twice")
+    run = create_run(db, "Find the cheapest Sony WH-1000XM5")
     run = transition(db, run.id, RunStatus.PLANNING, expected_version=1, event_type="PLANNING_STARTED", actor="worker")
     assert plan_run(db, graph, run).status == "PLAN_READY"
 
 
 def test_claim_leases_each_run_once(db):
-    run = create_run(db, "Say hello twice")
+    run = create_run(db, "Find the cheapest Sony WH-1000XM5")
     ids = list(iter(Worker("claimer").claim, None))
     assert ids.count(run.id) == 1
     assert len(ids) == len(set(ids))
@@ -101,12 +102,12 @@ def test_registry_follows_code_and_switches_tools_off(db, graph, monkeypatch):
         assert rows[name].requires_approval == tool.requires_approval
     offered = []
     monkeypatch.setattr(graph_module, "call_llm", lambda goal, tools: offered.append(set(tools)) or Plan.model_validate(TWO_STEPS))
-    rows["inbox.send"].active = False
+    rows["notify.email"].active = False
     db.commit()
     try:
-        assert "inbox.send" not in active_tools()
+        assert "notify.email" not in active_tools()
         plan_run(db, graph)
-        assert offered == [{"text.echo"}]
+        assert offered == [{"stores.search", "offers.compare"}]
     finally:
-        rows["inbox.send"].active = True
+        rows["notify.email"].active = True
         db.commit()

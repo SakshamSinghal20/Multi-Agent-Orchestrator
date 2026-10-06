@@ -42,6 +42,7 @@ class State(TypedDict, total=False):
 def tool_catalog(tools: dict[str, Tool]) -> str:
     return "\n".join(
         f"- `{tool.name}`: {tool.description}"
+        + (f" Reads the result of a `{tool.input_from}` step, which must be listed in depends_on." if tool.input_from else "")
         + (" Needs operator approval, so use it at most once, as the final step." if tool.requires_approval else "")
         + f"\n  args JSON schema: {json.dumps(tool.args_model.model_json_schema())}"
         for tool in tools.values()
@@ -64,7 +65,7 @@ def validate(plan: Plan, tools: dict[str, Tool] = TOOLS) -> list[str]:
     """Deterministic checks the schema can't express. Dependencies must point backwards, so the plan is acyclic."""
     if not plan.steps:
         return [f"The goal can't be done with the available tools: {plan.summary or 'no reason given'}"]
-    errors, earlier = [], set()
+    errors, earlier, tool_of = [], set(), {step.id: step.tool for step in plan.steps}
     for position, step in enumerate(plan.steps, 1):
         if step.id in earlier:
             errors.append(f"step {step.id}: duplicate id")
@@ -74,6 +75,8 @@ def validate(plan: Plan, tools: dict[str, Tool] = TOOLS) -> list[str]:
         else:
             if tool.requires_approval and position != len(plan.steps):
                 errors.append(f"step {step.id}: {step.tool} needs approval, so it can only be the final step")
+            if tool.input_from and not any(tool_of.get(dep) == tool.input_from for dep in step.depends_on):
+                errors.append(f"step {step.id}: {step.tool} reads the {tool.input_from} result, so it must depend on that step")
             try:
                 tool.args_model.model_validate(step.args)
             except ValidationError as exc:
@@ -159,6 +162,15 @@ def next_step(db, run: Run) -> Step | None:
     ).scalar_one_or_none()
 
 
+def step_input(db, step: Step, tool: Tool) -> dict | None:
+    """The result of the step this tool reads: the depends_on step that ran tool.input_from."""
+    if not tool.input_from:
+        return None
+    return db.execute(select(Step.result).where(Step.plan_id == step.plan_id, Step.tool == tool.input_from,
+                                                Step.step_key.in_(step.depends_on), Step.status == "COMPLETED")
+                      ).scalars().first()
+
+
 def dispatch(state: State, config: RunnableConfig) -> State:
     """Runs the next step. Re-runs from the top when resumed after an approval, so everything before interrupt()
     is idempotent, and the tool gets the step id as its idempotency key in case a crash repeats the call."""
@@ -178,13 +190,14 @@ def dispatch(state: State, config: RunnableConfig) -> State:
             run = transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
                              event_type="EXECUTION_FAILED", actor="worker", error=f"Unknown tool {step.tool}")
             return {"status": run.status}
+        step_id, arguments, tool_input = step.id, step.arguments, step_input(db, step, tool)
         if tool.requires_approval and step.status == "PENDING":
             step.status = "AWAITING_APPROVAL"
             transition(db, run_id, RunStatus.AWAITING_APPROVAL, expected_version=run.state_version,
                        event_type="APPROVAL_REQUESTED", actor="worker",
-                       payload={"step_id": str(step.id), "tool": step.tool, "args": step.arguments}, commit=False)
+                       payload={"step_id": str(step.id), "tool": step.tool, "args": step.arguments,
+                                "input": tool_input}, commit=False)
             db.commit()
-        step_id, arguments = step.id, step.arguments
 
     if tool.requires_approval:
         interrupt({"pause": "approval", "step_id": str(step_id)})
@@ -196,7 +209,7 @@ def dispatch(state: State, config: RunnableConfig) -> State:
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             args = tool.args_model.model_validate(arguments)
-            result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id)))
+            result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id, input=tool_input)))
             return record_step(run_id, step_id, owner, attempt, result=result.model_dump())
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"[:500]

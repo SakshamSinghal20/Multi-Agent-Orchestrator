@@ -29,6 +29,8 @@ def fresh_database():
     from app.graph import open_checkpointer
     with open_checkpointer() as checkpointer:
         checkpointer.setup()
+    from app.tools import sync_registry
+    sync_registry()  # as the worker does at startup
     yield
 
 
