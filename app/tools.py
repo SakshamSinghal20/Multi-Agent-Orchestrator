@@ -5,7 +5,7 @@ import smtplib
 import statistics
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from email.message import EmailMessage
 from typing import Literal
 
@@ -21,10 +21,11 @@ from app.db import Notification, SessionLocal, ToolRegistry
 @dataclass(frozen=True)
 class Call:
     """Which step is calling a tool. step_id is the idempotency key for side effects, so a retry repeats nothing.
-    input is the result of the earlier step this tool reads (see Tool.input_from)."""
+    input is {tool: result} of every completed step upstream of this one; requirements are the plan's."""
     run_id: uuid.UUID
     step_id: uuid.UUID
-    input: dict | None = None
+    input: dict = field(default_factory=dict)
+    requirements: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ class Tool:
     result_model: type[BaseModel]
     fn: Callable[[BaseModel, Call], BaseModel]
     requires_approval: bool = False  # the run pauses for the operator before this tool runs
-    input_from: str | None = None  # the tool whose result this one reads; the step must depend on that step
+    input_from: tuple[str, ...] = ()  # tools whose results this one needs; the step must come after them
 
 
 # --- stores.search ---
@@ -112,7 +113,7 @@ def words(text: str) -> set[str]:
 
 
 def compare_offers(args: CompareArgs, call: Call) -> CompareResult:
-    found = [Offer.model_validate(offer) for offer in call.input["offers"]]
+    found = [Offer.model_validate(offer) for offer in call.input["stores.search"]["offers"]]
     # ponytail: "every word of the product is a word of the name" + "not under half the median price" keeps out other
     # models (iPhone 16e for iPhone 16) and accessories, but not supersets (iPhone 16 Pro). Good enough for a
     # shortlist a human reads; an LLM judge per offer if it lets junk through.
@@ -158,7 +159,7 @@ def email_body(compared: CompareResult) -> str:
 def send_email(args: EmailArgs, call: Call) -> EmailResult:
     """One email per step: a row keyed by the step is written first and marked sent once SMTP accepts the email, so a
     retry after that sends nothing. Only a crash between SMTP accepting it and the mark can send it twice."""
-    compared = CompareResult.model_validate(call.input)
+    compared = CompareResult.model_validate(call.input["offers.compare"])
     to, body = settings.notify_email, email_body(compared)
     with SessionLocal() as db:
         db.execute(insert(Notification)
@@ -188,9 +189,9 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
     Tool("offers.compare",
          "Keeps only the offers for exactly this product, drops accessories and duplicates, and ranks them "
          "cheapest first, flagging which are within max_price.",
-         CompareArgs, CompareResult, compare_offers, input_from="stores.search"),
+         CompareArgs, CompareResult, compare_offers, input_from=("stores.search",)),
     Tool("notify.email", "Emails the operator the ranked offers, with prices and links.",
-         EmailArgs, EmailResult, send_email, requires_approval=True, input_from="offers.compare"),
+         EmailArgs, EmailResult, send_email, requires_approval=True, input_from=("offers.compare",)),
 ]}
 
 

@@ -34,6 +34,16 @@ def fresh_database():
     yield
 
 
+@pytest.fixture(autouse=True)
+def fake_requirement_agent(monkeypatch):
+    """The requirement agent is an LLM call; tests get fixed requirements instead."""
+    from app import graph
+    from app.schemas import Requirements
+
+    monkeypatch.setattr(graph, "extract_requirements", lambda goal: Requirements(
+        category="headphones", budget_inr=None, uses=[], must_haves=["Sony WH-1000XM5"]))
+
+
 @pytest.fixture
 def db():
     from app.db import SessionLocal

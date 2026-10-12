@@ -22,7 +22,7 @@ def graph():
 
 
 def fake_llm(monkeypatch, plan: dict | Exception):
-    def call_llm(goal, tools):
+    def call_llm(goal, tools, requirements):
         if isinstance(plan, Exception):
             raise plan
         return Plan.model_validate(plan)
@@ -53,6 +53,8 @@ def test_valid_plan_is_saved_and_graph_waits_for_review(db, graph, monkeypatch):
     assert event_types(db, run.id) == ["RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED"]
     plan_saved = db.execute(select(AuditEvent).where(AuditEvent.run_id == run.id, AuditEvent.event_type == "PLAN_SAVED")).scalar_one()
     assert plan_saved.payload["plan"] == Plan.model_validate(TWO_STEPS).model_dump()
+    assert plan_saved.payload["requirements"] == saved.requirements
+    assert saved.requirements["must_haves"] == ["Sony WH-1000XM5"]
     assert graph.get_state({"configurable": {"thread_id": str(run.id)}}).next == ("plan_review",)
 
 
@@ -101,7 +103,7 @@ def test_registry_follows_code_and_switches_tools_off(db, graph, monkeypatch):
         assert rows[name].argument_schema == tool.args_model.model_json_schema()
         assert rows[name].requires_approval == tool.requires_approval
     offered = []
-    monkeypatch.setattr(graph_module, "call_llm", lambda goal, tools: offered.append(set(tools)) or Plan.model_validate(TWO_STEPS))
+    monkeypatch.setattr(graph_module, "call_llm", lambda goal, tools, requirements: offered.append(set(tools)) or Plan.model_validate(TWO_STEPS))
     rows["notify.email"].active = False
     db.commit()
     try:

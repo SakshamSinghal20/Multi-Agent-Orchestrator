@@ -52,7 +52,18 @@ class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     summary: str
-    steps: list[PlanStep] = Field(max_length=5)  # empty = the goal can't be done; validate() says why
+    steps: list[PlanStep] = Field(max_length=8)  # empty = the goal can't be done; validate() says why
+
+
+# --- what the shopper needs, from the requirement agent; confirmed by the operator with the plan ---
+
+class Requirements(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    budget_inr: float | None
+    uses: list[str]
+    must_haves: list[str]
 
 
 # --- API bodies ---
@@ -116,4 +127,5 @@ class PlanOut(BaseModel):
     version: int
     summary: str
     model: str
+    requirements: dict | None
     steps: list[StepOut]

@@ -64,6 +64,7 @@ class Plan(Base):
     version: Mapped[int] = mapped_column(Integer)  # one row per (run, version): a replan adds a row
     summary: Mapped[str] = mapped_column(Text)
     model: Mapped[str] = mapped_column(Text)
+    requirements: Mapped[dict | None] = mapped_column(JSONB)  # from the requirement agent; null on older plans
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     steps: Mapped[list["Step"]] = relationship(order_by="Step.position")
 

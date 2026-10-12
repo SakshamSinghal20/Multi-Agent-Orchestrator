@@ -6,11 +6,8 @@ import json
 import time
 import uuid
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import TypedDict
 
-from langchain.chat_models import init_chat_model
-from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.graph import END, START, StateGraph
@@ -19,13 +16,13 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
+from app.agents import ask_llm, extract_requirements, prompt
 from app.config import settings
 from app.db import Plan as SavedPlan, Run, SessionLocal, Step
 from app.runs import append_event, transition
-from app.schemas import Plan, RunStatus
+from app.schemas import Plan, Requirements, RunStatus
 from app.tools import TOOLS, Call, Tool, active_tools
 
-PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 # ponytail: a failing tool is retried in-process with a short backoff; a longer outage fails the run.
 # Move to durable scheduled retries if real external tools need them.
 MAX_ATTEMPTS = 3
@@ -42,49 +39,46 @@ class State(TypedDict, total=False):
 def tool_catalog(tools: dict[str, Tool]) -> str:
     return "\n".join(
         f"- `{tool.name}`: {tool.description}"
-        + (f" Reads the result of a `{tool.input_from}` step, which must be listed in depends_on." if tool.input_from else "")
+        + (f" Reads the results of {', '.join(f'`{t}`' for t in tool.input_from)}, so it must come after those steps "
+           "in depends_on (directly or through another step)." if tool.input_from else "")
         + (" Needs operator approval, so use it at most once, as the final step." if tool.requires_approval else "")
         + f"\n  args JSON schema: {json.dumps(tool.args_model.model_json_schema())}"
         for tool in tools.values()
     )
 
 
-def call_llm(goal: str, tools: dict[str, Tool]) -> Plan:
-    pre = (PROMPTS_DIR / "planner_pre.md").read_text(encoding="utf-8").replace("{tools}", tool_catalog(tools))
-    post = (PROMPTS_DIR / "planner_post.md").read_text(encoding="utf-8")
-    # reasoning=False turns thinking off and num_ctx/client_kwargs bound memory and time (ChatOllama options).
-    # json_schema makes the provider constrain the output to Plan.
-    llm = init_chat_model(settings.llm_model, temperature=0, reasoning=False,
-                          num_ctx=4096, client_kwargs={"timeout": 300})
-    return llm.with_structured_output(Plan, method="json_schema").invoke(
-        [SystemMessage(pre), HumanMessage(f"Goal:\n{goal}\n\n{post}")]
-    )
+def call_llm(goal: str, tools: dict[str, Tool], requirements: Requirements) -> Plan:
+    pre = prompt("planner_pre").replace("{tools}", tool_catalog(tools))
+    return ask_llm(Plan, pre, f"Goal:\n{goal}\n\nRequirements (from the requirement agent):\n"
+                              f"{requirements.model_dump_json()}\n\n{prompt('planner_post')}")
 
 
 def validate(plan: Plan, tools: dict[str, Tool] = TOOLS) -> list[str]:
     """Deterministic checks the schema can't express. Dependencies must point backwards, so the plan is acyclic."""
     if not plan.steps:
         return [f"The goal can't be done with the available tools: {plan.summary or 'no reason given'}"]
-    errors, earlier, tool_of = [], set(), {step.id: step.tool for step in plan.steps}
+    errors, upstream, tool_of = [], {}, {step.id: step.tool for step in plan.steps}
     for position, step in enumerate(plan.steps, 1):
-        if step.id in earlier:
+        if step.id in upstream:
             errors.append(f"step {step.id}: duplicate id")
+        earlier = [dep for dep in step.depends_on if dep in upstream]
+        ups = set(earlier).union(*(upstream[dep] for dep in earlier))  # directly or through another step
         tool = tools.get(step.tool)
         if tool is None:
             errors.append(f"step {step.id}: unknown tool {step.tool!r}")
         else:
             if tool.requires_approval and position != len(plan.steps):
                 errors.append(f"step {step.id}: {step.tool} needs approval, so it can only be the final step")
-            if tool.input_from and not any(tool_of.get(dep) == tool.input_from for dep in step.depends_on):
-                errors.append(f"step {step.id}: {step.tool} reads the {tool.input_from} result, so it must depend on that step")
+            errors += [f"step {step.id}: {step.tool} reads the {needed} result, so it must depend on that step"
+                       for needed in tool.input_from if needed not in {tool_of[up] for up in ups}]
             try:
                 tool.args_model.model_validate(step.args)
             except ValidationError as exc:
                 problems = "; ".join(f"{'.'.join(map(str, e['loc'])) or 'args'}: {e['msg']}" for e in exc.errors())
                 errors.append(f"step {step.id}: bad args for {step.tool}: {problems}")
         errors += [f"step {step.id}: depends_on {dep!r} is not an earlier step"
-                   for dep in step.depends_on if dep not in earlier]
-        earlier.add(step.id)
+                   for dep in step.depends_on if dep not in upstream]
+        upstream[step.id] = ups
     return errors
 
 
@@ -114,8 +108,9 @@ def planner(state: State, config: RunnableConfig) -> State:
 
     # The model call runs without a database transaction or row lock.
     try:
+        requirements = extract_requirements(goal)
         tools = active_tools()
-        plan = call_llm(goal, tools)
+        plan = call_llm(goal, tools, requirements)
         errors = validate(plan, tools)
     except Exception as exc:
         errors = [f"{type(exc).__name__}: {exc}"[:1000]]
@@ -131,7 +126,8 @@ def planner(state: State, config: RunnableConfig) -> State:
         else:
             version = run.plan_version + 1
             summary = plan.summary or "; ".join(step.purpose for step in plan.steps)[:1000]
-            saved = SavedPlan(run_id=run_id, version=version, summary=summary, model=settings.llm_model)
+            saved = SavedPlan(run_id=run_id, version=version, summary=summary, model=settings.llm_model,
+                              requirements=requirements.model_dump())
             db.add(saved)
             db.flush()
             for position, step in enumerate(plan.steps, 1):
@@ -140,7 +136,8 @@ def planner(state: State, config: RunnableConfig) -> State:
                             arguments=step.args, status="PENDING"))
             transition(db, run_id, RunStatus.PLAN_READY, expected_version=expected_version,
                        event_type="PLAN_SAVED", actor="worker",
-                       payload={"plan_id": str(saved.id), "plan_version": version, "plan": plan.model_dump()},
+                       payload={"plan_id": str(saved.id), "plan_version": version, "plan": plan.model_dump(),
+                                "requirements": requirements.model_dump()},
                        fields={"plan_version": version}, commit=False)
             db.commit()
         return {"status": run.status}
@@ -162,13 +159,22 @@ def next_step(db, run: Run) -> Step | None:
     ).scalar_one_or_none()
 
 
-def step_input(db, step: Step, tool: Tool) -> dict | None:
-    """The result of the step this tool reads: the depends_on step that ran tool.input_from."""
-    if not tool.input_from:
-        return None
-    return db.execute(select(Step.result).where(Step.plan_id == step.plan_id, Step.tool == tool.input_from,
-                                                Step.step_key.in_(step.depends_on), Step.status == "COMPLETED")
-                      ).scalars().first()
+def step_input(db, step: Step) -> dict:
+    """{tool: result} of every completed step upstream of this one (its depends_on, theirs, and so on), so a step
+    sees everything the steps before it found. If two upstream steps ran the same tool, the later one wins."""
+    plan = {s.step_key: s for s in db.execute(select(Step).where(Step.plan_id == step.plan_id)).scalars()}
+    seen, todo = set(), list(step.depends_on)
+    while todo:
+        key = todo.pop()
+        if key in plan and key not in seen:
+            seen.add(key)
+            todo += plan[key].depends_on
+    upstream = sorted((plan[key] for key in seen if plan[key].status == "COMPLETED"), key=lambda s: s.position)
+    return {s.tool: s.result for s in upstream}
+
+
+def plan_requirements(db, step: Step) -> dict | None:
+    return db.execute(select(SavedPlan.requirements).where(SavedPlan.id == step.plan_id)).scalar_one()
 
 
 def dispatch(state: State, config: RunnableConfig) -> State:
@@ -190,7 +196,8 @@ def dispatch(state: State, config: RunnableConfig) -> State:
             run = transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
                              event_type="EXECUTION_FAILED", actor="worker", error=f"Unknown tool {step.tool}")
             return {"status": run.status}
-        step_id, arguments, tool_input = step.id, step.arguments, step_input(db, step, tool)
+        step_id, arguments, tool_input = step.id, step.arguments, step_input(db, step)
+        requirements = plan_requirements(db, step)
         if tool.requires_approval and step.status == "PENDING":
             step.status = "AWAITING_APPROVAL"
             transition(db, run_id, RunStatus.AWAITING_APPROVAL, expected_version=run.state_version,
@@ -209,7 +216,8 @@ def dispatch(state: State, config: RunnableConfig) -> State:
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             args = tool.args_model.model_validate(arguments)
-            result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id, input=tool_input)))
+            result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id, input=tool_input,
+                                                                         requirements=requirements)))
             return record_step(run_id, step_id, owner, attempt, result=result.model_dump())
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"[:500]

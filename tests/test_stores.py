@@ -52,7 +52,7 @@ def test_compare_keeps_the_product_ranks_and_flags_budget():
         offer("Sony WH-1000XM5 Blue", 31_990, "https://a/5"),
     ]
     result = compare_offers(CompareArgs(product="Sony WH-1000XM5", max_price=29_000, top=2),
-                            Call(run_id=uuid.uuid4(), step_id=uuid.uuid4(), input={"offers": found}))
+                            Call(run_id=uuid.uuid4(), step_id=uuid.uuid4(), input={"stores.search": {"offers": found}}))
     assert [(o.url, o.price_inr, o.under_max_price) for o in result.offers] == [
         ("https://a/2", 27_500, True), ("https://a/1", 28_990, True),
     ]
@@ -65,5 +65,5 @@ def test_compare_matches_whole_model_names():
                                                 ("Apple iPhone 16 (Black, 128 GB)", 69_900),
                                                 ("Apple iPhone 16 (Black, 256 GB)", 79_900)])]
     result = compare_offers(CompareArgs(product="iPhone 16 128GB"),
-                            Call(run_id=uuid.uuid4(), step_id=uuid.uuid4(), input={"offers": found}))
+                            Call(run_id=uuid.uuid4(), step_id=uuid.uuid4(), input={"stores.search": {"offers": found}}))
     assert [o.name for o in result.offers] == ["Apple iPhone 16 (Black, 128 GB)"]

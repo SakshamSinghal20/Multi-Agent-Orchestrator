@@ -1,4 +1,7 @@
+from dataclasses import replace
+
 from app.graph import validate
+from app.tools import TOOLS
 from app.schemas import Plan
 
 SEARCH = {"tool": "stores.search", "args": {"product": "Sony WH-1000XM5"}}
@@ -41,3 +44,12 @@ def test_step_must_depend_on_the_tool_it_reads():
 def test_bad_args_are_reported():
     [error] = validate(plan({"tool": "stores.search", "args": {"product": "x", "stores": ["croma"]}}))
     assert error.startswith("step s1: bad args for stores.search")
+
+
+def test_step_may_read_a_tool_through_another_step():
+    tools = {**TOOLS, "notify.email": replace(TOOLS["notify.email"], input_from=("stores.search", "offers.compare"))}
+    assert validate(plan(SEARCH, COMPARE, EMAIL), tools) == []  # email depends on s2 only, which depends on s1
+    assert validate(plan(SEARCH, COMPARE, {**EMAIL, "depends_on": []}), tools) == [
+        "step s3: notify.email reads the stores.search result, so it must depend on that step",
+        "step s3: notify.email reads the offers.compare result, so it must depend on that step",
+    ]

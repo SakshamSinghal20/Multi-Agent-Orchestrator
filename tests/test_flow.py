@@ -19,7 +19,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 GOAL = "Find the cheapest Sony WH-1000XM5 in India and email me the best 3 offers"
 
 
-def plan(goal=None, tools=None):
+def plan(goal=None, tools=None, requirements=None):
     return PlanSchema.model_validate({
         "summary": "Search the stores, rank the offers, and email the best three.",
         "steps": [
@@ -109,7 +109,9 @@ def test_complete_run_pauses_twice_and_sends_once(db):
     run_id = first
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "PLAN_READY"
-    assert len(api.get(f"/api/v1/runs/{run_id}/plan").json()["steps"]) == 3
+    saved_plan = api.get(f"/api/v1/runs/{run_id}/plan").json()
+    assert len(saved_plan["steps"]) == 3
+    assert saved_plan["requirements"]["category"] == "headphones"
 
     confirmed = decide(run_id, "confirm")
     assert confirmed.status_code == 200 and confirmed.json()["status"] == "EXECUTING"
@@ -126,7 +128,8 @@ def test_complete_run_pauses_twice_and_sends_once(db):
     assert all("1000XM5" in o["name"].upper().replace("WH1000", "WH-1000") for o in ranked)
     approval = db.execute(select(AuditEvent).where(AuditEvent.run_id == run_id,
                                                    AuditEvent.event_type == "APPROVAL_REQUESTED")).scalar_one()
-    assert approval.payload["input"] == compare.result  # the operator sees what will be emailed
+    # The operator sees what will be emailed: everything upstream of the email step.
+    assert approval.payload["input"] == {"stores.search": search.result, "offers.compare": compare.result}
     assert emails(db, run_id) == 0
 
     approved = decide(run_id, "approve")
@@ -147,7 +150,7 @@ def test_complete_run_pauses_twice_and_sends_once(db):
 
     # Calling the tool again for the same step (a retry after a crash) sends nothing new.
     send = steps(db, run_id)[2]
-    TOOLS["notify.email"].fn(EmailArgs(subject="again"), Call(run_id=run_id, step_id=send.id, input=compare.result))
+    TOOLS["notify.email"].fn(EmailArgs(subject="again"), Call(run_id=run_id, step_id=send.id, input={"offers.compare": compare.result}))
     assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
 
 
@@ -216,7 +219,7 @@ def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
 
 
 def test_planning_error_is_persisted(db, monkeypatch):
-    def fail(goal, tools):
+    def fail(goal, tools, requirements):
         raise ConnectionError("Ollama model missing or timed out")
 
     monkeypatch.setattr(graph_module, "call_llm", fail)
