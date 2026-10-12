@@ -43,6 +43,9 @@
   ol.events li:first-child { border-top: 0; }
   details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
   pre { margin: 6px 0 0; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; font-size: 12px; }
+  .criteria { margin: 6px 0 12px; padding-left: 22px; }
+  .criteria li { padding: 3px 0; }
+  a { color: var(--accent); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -77,6 +80,7 @@
     <section id="plan-section" hidden aria-labelledby="plan-heading">
       <h2 id="plan-heading">Plan</h2>
       <div class="panel">
+        <div id="plan-requirements"></div>
         <p id="plan-summary"></p>
         <ol id="plan-steps" class="steps"></ol>
         <div id="plan-actions" class="actions" hidden>
@@ -190,6 +194,7 @@ function renderRun(run) {
 function renderPlan(plan, run) {
   $("plan-section").hidden = !plan;
   if (!plan) return;
+  renderRequirements(plan.requirements);
   $("plan-summary").textContent = plan.summary;
   const list = $("plan-steps");
   list.replaceChildren();
@@ -210,6 +215,45 @@ function renderPlan(plan, run) {
     list.append(item);
   }
   $("plan-actions").hidden = run.status !== "PLAN_READY";
+}
+
+// What the requirement agent worked out, and the criteria it fetched from buying guides (with their sources).
+function renderRequirements(req) {
+  const box = $("plan-requirements");
+  box.replaceChildren();
+  if (!req) return;
+  const facts = document.createElement("dl");
+  const rows = [["Looking for", req.category || "—"],
+                ["Budget", req.budget_inr ? `₹${req.budget_inr.toLocaleString("en-IN")}` : "none given"],
+                ["Uses", req.uses.join(", ") || "—"], ["Must have", req.must_haves.join(", ") || "—"]];
+  for (const [label, value] of rows) {
+    const dt = document.createElement("dt"), dd = document.createElement("dd");
+    dt.textContent = label; dd.textContent = value;
+    facts.append(dt, dd);
+  }
+  const heading = document.createElement("p");
+  heading.innerHTML = "<strong>Criteria from buying guides</strong>";
+  box.append(facts, heading);
+  if (!req.criteria?.length) {
+    const none = document.createElement("p");
+    none.className = "muted";
+    none.textContent = `No criteria were fetched${req.criteria_error ? `: ${req.criteria_error}` : ""}. The team will judge on the request alone.`;
+    box.append(none);
+    return;
+  }
+  const list = document.createElement("ul");
+  list.className = "criteria";
+  for (const c of req.criteria) {
+    const li = document.createElement("li");
+    const name = document.createElement("strong"), text = document.createElement("span"), link = document.createElement("a");
+    name.textContent = c.name;
+    text.textContent = `: ${c.target}. ${c.why} `;
+    link.href = c.source_url; link.textContent = "source"; link.target = "_blank"; link.rel = "noopener";
+    li.append(name, text);
+    if (/^https?:\/\//.test(c.source_url)) li.append(link);  // a fetched page's URL; never a javascript: link
+    list.append(li);
+  }
+  box.append(list);
 }
 
 function renderApproval(plan, run) {

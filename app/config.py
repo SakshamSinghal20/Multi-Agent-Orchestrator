@@ -25,6 +25,7 @@ class Settings:
     smtp_password: str
     smtp_from: str
     notify_email: str
+    searxng_url: str  # the agents' web search (compose.yaml)
 
 
 settings = Settings(
@@ -36,4 +37,5 @@ settings = Settings(
     smtp_password=os.environ.get("SMTP_PASSWORD", "").strip(),
     smtp_from=os.environ.get("SMTP_FROM", "").strip() or "orchestrator@localhost",
     notify_email=os.environ.get("NOTIFY_EMAIL", "").strip() or "me@localhost",
+    searxng_url=os.environ.get("SEARXNG_URL", "").strip() or "http://127.0.0.1:8888",
 )

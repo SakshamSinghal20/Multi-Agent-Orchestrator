@@ -50,7 +50,8 @@ def tool_catalog(tools: dict[str, Tool]) -> str:
 def call_llm(goal: str, tools: dict[str, Tool], requirements: Requirements) -> Plan:
     pre = prompt("planner_pre").replace("{tools}", tool_catalog(tools))
     return ask_llm(Plan, pre, f"Goal:\n{goal}\n\nRequirements (from the requirement agent):\n"
-                              f"{requirements.model_dump_json()}\n\n{prompt('planner_post')}")
+                              f"{requirements.model_dump_json(exclude={'criteria', 'criteria_error'})}\n\n"
+                              f"{prompt('planner_post')}")
 
 
 def validate(plan: Plan, tools: dict[str, Tool] = TOOLS) -> list[str]:

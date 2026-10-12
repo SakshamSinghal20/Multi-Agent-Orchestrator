@@ -20,5 +20,12 @@ services:
     ports:
       - "127.0.0.1:1025:1025"
       - "127.0.0.1:8025:8025"
+  # Web search for the agents (app/web.py): http://127.0.0.1:8888/search?q=...&format=json
+  searxng:
+    image: searxng/searxng
+    ports:
+      - "127.0.0.1:8888:8080"
+    volumes:
+      - ./searxng:/etc/searxng
 volumes:
   postgres_data:

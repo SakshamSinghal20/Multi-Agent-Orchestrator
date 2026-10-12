@@ -57,13 +57,28 @@ class Plan(BaseModel):
 
 # --- what the shopper needs, from the requirement agent; confirmed by the operator with the plan ---
 
-class Requirements(BaseModel):
+class Needs(BaseModel):
+    """What the request itself says, as the requirement agent reads it."""
     model_config = ConfigDict(extra="forbid")
 
     category: str
     budget_inr: float | None
     uses: list[str]
     must_haves: list[str]
+
+
+class Criterion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    why: str
+    target: str
+    source_url: str
+
+
+class Requirements(Needs):
+    criteria: list[Criterion] = []  # what matters for this kind of product, from buying guides fetched from the web
+    criteria_error: str | None = None  # why there are no criteria, if fetching them failed
 
 
 # --- API bodies ---

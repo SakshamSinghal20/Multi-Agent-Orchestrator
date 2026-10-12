@@ -1,0 +1,22 @@
+# Local SearXNG for the agents' web searches (app/web.py). It spreads queries over several engines,
+# so one engine rate-limiting us doesn't stop a run. JSON output is off by default; turned on here.
+use_default_settings: true
+server:
+  secret_key: "local-dev-only"
+  limiter: false
+search:
+  formats: [html, json]
+  # An engine that fails is benched for a while; keep that short so a run recovers within a minute.
+  ban_time_on_fail: 5
+  max_ban_time_on_fail: 30
+outgoing:
+  # Docker Desktop adds seconds of DNS/TLS setup; the 3 s default times every engine out and benches them all.
+  request_timeout: 10.0
+  max_request_timeout: 15.0
+engines:
+  - name: bing
+    disabled: false
+  - name: mojeek
+    disabled: false
+  - name: startpage
+    disabled: false
