@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app import graph as graph_module, stores, tools as tools_module
+from app import agents, graph as graph_module, stores, tools as tools_module
 from app.db import AuditEvent, Notification, Plan, Run, Step
 from app.main import app as api_app
 from app.schemas import Plan as PlanSchema
@@ -21,12 +21,12 @@ GOAL = "Find the cheapest Sony WH-1000XM5 in India and email me the best 3 offer
 
 def plan(goal=None, tools=None, requirements=None):
     return PlanSchema.model_validate({
-        "summary": "Search the stores, rank the offers, and email the best three.",
+        "summary": "Shortlist the headphones, price each one, and email the cheapest offers.",
         "steps": [
-            {"id": "s1", "purpose": "Search the stores", "tool": "stores.search",
-             "args": {"product": "Sony WH-1000XM5"}, "depends_on": []},
-            {"id": "s2", "purpose": "Rank the offers", "tool": "offers.compare",
-             "args": {"product": "Sony WH-1000XM5", "top": 3}, "depends_on": ["s1"]},
+            {"id": "s1", "purpose": "Shortlist the products", "tool": "agent.research",
+             "args": {"query": "Sony WH-1000XM5"}, "depends_on": []},
+            {"id": "s2", "purpose": "Find each one's cheapest offer", "tool": "agent.price",
+             "args": {}, "depends_on": ["s1"]},
             {"id": "s3", "purpose": "Email the best offers", "tool": "notify.email",
              "args": {"subject": "Sony WH-1000XM5 deals"}, "depends_on": ["s2"]},
         ],
@@ -58,6 +58,8 @@ def fakes(monkeypatch):
     monkeypatch.setattr(stores, "fetch_http", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text())
     monkeypatch.setattr(stores, "fetch_browser", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text())
     monkeypatch.setattr(tools_module.smtplib, "SMTP", FakeSMTP)
+    # The price agent's LLM judge: no other store's listing is the same product, so each keeps its own offer.
+    monkeypatch.setattr(agents, "ask_llm", lambda schema, system, human: schema(listings=[]))
     FakeSMTP.sent = []
 
 
@@ -95,7 +97,7 @@ def run_to_approval(worker=None):
     run_id = make_run()
     worker.tick(run_id)            # plan -> PLAN_READY
     assert decide(run_id, "confirm").status_code == 200
-    worker.tick(run_id)            # search and compare run, then the email waits -> AWAITING_APPROVAL
+    worker.tick(run_id)            # research and price run, then the email waits -> AWAITING_APPROVAL
     return worker, run_id
 
 
@@ -119,17 +121,18 @@ def test_complete_run_pauses_twice_and_sends_once(db):
 
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "AWAITING_APPROVAL"
-    search, compare, send = steps(db, run_id)
-    assert (search.status, compare.status, send.status) == ("COMPLETED", "COMPLETED", "AWAITING_APPROVAL")
-    assert {offer["store"] for offer in search.result["offers"]} == set(stores.STORES)
-    # compare got the search result: only WH-1000XM5 offers, cheapest first (from the saved pages).
-    ranked = compare.result["offers"]
-    assert [o["price_inr"] for o in ranked] == sorted(o["price_inr"] for o in ranked) and len(ranked) == 3
-    assert all("1000XM5" in o["name"].upper().replace("WH1000", "WH-1000") for o in ranked)
+    research, price, send = steps(db, run_id)
+    assert (research.status, price.status, send.status) == ("COMPLETED", "COMPLETED", "AWAITING_APPROVAL")
+    candidates = research.result["candidates"]
+    assert 1 < len(candidates) <= 8 and {c["store"] for c in candidates} <= set(stores.STORES)
+    # price got the shortlist: one price per candidate, never dearer than the candidate's own offer.
+    prices = price.result["prices"]
+    assert [p["name"] for p in prices] == [c["name"] for c in candidates]
+    assert all(p["cheapest"]["price_inr"] <= c["price_inr"] for p, c in zip(prices, candidates))
     approval = db.execute(select(AuditEvent).where(AuditEvent.run_id == run_id,
                                                    AuditEvent.event_type == "APPROVAL_REQUESTED")).scalar_one()
     # The operator sees what will be emailed: everything upstream of the email step.
-    assert approval.payload["input"] == {"stores.search": search.result, "offers.compare": compare.result}
+    assert approval.payload["input"] == {"agent.research": research.result, "agent.price": price.result}
     assert emails(db, run_id) == 0
 
     approved = decide(run_id, "approve")
@@ -141,7 +144,7 @@ def test_complete_run_pauses_twice_and_sends_once(db):
     assert [s.status for s in steps(db, run_id)] == ["COMPLETED"] * 3
     assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
     assert FakeSMTP.sent[0]["Subject"] == "Sony WH-1000XM5 deals"
-    assert ranked[0]["url"] in FakeSMTP.sent[0].get_content()
+    assert prices[0]["cheapest"]["url"] in FakeSMTP.sent[0].get_content()
     assert db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id)
                       .order_by(AuditEvent.sequence)).scalars().all() == [
         "RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED", "PLAN_CONFIRMED", "STEP_COMPLETED", "STEP_COMPLETED",
@@ -150,7 +153,7 @@ def test_complete_run_pauses_twice_and_sends_once(db):
 
     # Calling the tool again for the same step (a retry after a crash) sends nothing new.
     send = steps(db, run_id)[2]
-    TOOLS["notify.email"].fn(EmailArgs(subject="again"), Call(run_id=run_id, step_id=send.id, input={"offers.compare": compare.result}))
+    TOOLS["notify.email"].fn(EmailArgs(subject="again"), Call(run_id=run_id, step_id=send.id, input={"agent.price": price.result}))
     assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
 
 

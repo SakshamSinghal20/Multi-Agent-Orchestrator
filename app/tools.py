@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
-from app import stores
+from app import agents, stores
 from app.config import settings
 from app.db import Notification, SessionLocal, ToolRegistry
 
@@ -39,7 +39,7 @@ class Tool:
     input_from: tuple[str, ...] = ()  # tools whose results this one needs; the step must come after them
 
 
-# --- stores.search ---
+# --- searching the stores: what the research and price agents build on ---
 
 StoreName = Literal["amazon", "flipkart", "reliancedigital", "vijaysales"]
 
@@ -49,6 +49,8 @@ class Offer(BaseModel):
     name: str
     price_inr: float
     url: str
+    rating: float | None = None  # out of 5, where the store shows it
+    rating_count: int | None = None
 
 
 class SearchArgs(BaseModel):
@@ -84,27 +86,6 @@ def search_stores(args: SearchArgs, call: Call) -> SearchResult:
     return SearchResult(product=args.product, offers=offers, failed=failed)
 
 
-# --- offers.compare ---
-
-class CompareArgs(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    product: str = Field(min_length=2, max_length=100, description="The exact product the offers must be for")
-    max_price: float | None = Field(default=None, gt=0, description="Budget in rupees, if the goal gives one")
-    top: int = Field(default=3, ge=1, le=10)
-
-
-class RankedOffer(Offer):
-    under_max_price: bool | None
-
-
-class CompareResult(BaseModel):
-    product: str
-    max_price: float | None
-    offers: list[RankedOffer]  # cheapest first
-    dropped: int  # other products, accessories and duplicates
-
-
 def words(text: str) -> set[str]:
     """Lowercase words, with "WH-1000XM5" -> "wh1000xm5" and "128 GB" -> "128gb", so names compare across stores."""
     text = re.sub(r"(?<=[a-z0-9])[-/](?=[a-z0-9])", "", text.lower())
@@ -112,23 +93,130 @@ def words(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", text))
 
 
-def compare_offers(args: CompareArgs, call: Call) -> CompareResult:
-    found = [Offer.model_validate(offer) for offer in call.input["stores.search"]["offers"]]
-    # ponytail: "every word of the product is a word of the name" + "not under half the median price" keeps out other
-    # models (iPhone 16e for iPhone 16) and accessories, but not supersets (iPhone 16 Pro). Good enough for a
-    # shortlist a human reads; an LLM judge per offer if it lets junk through.
-    wanted = words(args.product)
-    matching = [o for o in found if wanted <= words(o.name)]
-    if matching:
-        floor = statistics.median(o.price_inr for o in matching) / 2
-        matching = [o for o in matching if o.price_inr >= floor]
-    unique = {o.url: o for o in sorted(matching, key=lambda o: o.price_inr, reverse=True)}  # keeps the cheapest per URL
-    ranked = sorted(unique.values(), key=lambda o: o.price_inr)[:args.top]
-    return CompareResult(
-        product=args.product, max_price=args.max_price, dropped=len(found) - len(unique),
-        offers=[RankedOffer(**o.model_dump(), under_max_price=None if args.max_price is None else o.price_inr <= args.max_price)
-                for o in ranked],
-    )
+def without_accessories(offers: list[Offer]) -> list[Offer]:
+    """Drops offers under half the median price: the cases, cables and spare parts listed next to a product."""
+    if not offers:
+        return offers
+    floor = statistics.median(o.price_inr for o in offers) / 2
+    return [o for o in offers if o.price_inr >= floor]
+
+
+# --- agent.research: the shortlist, from the stores' own search pages ---
+
+CANDIDATES = 8
+
+
+class ResearchArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    query: str = Field(min_length=2, max_length=100,
+                       description="What to type into the stores' search box: the kind of product and its main use, "
+                                   "e.g. 'gaming laptop', 'mixer grinder 750W'. A brand or model only if the goal names one")
+    stores: list[StoreName] = Field(default=list(stores.STORES), min_length=1,
+                                    description="amazon and flipkart sell everything; reliancedigital and vijaysales "
+                                                "sell only electronics and appliances")
+
+
+class ResearchResult(BaseModel):
+    query: str
+    stores: list[str]
+    budget_inr: float | None
+    candidates: list[Offer]  # best rated first
+    failed: list[StoreFailure]
+    dropped: int  # over budget, accessories, duplicates and the rest past the shortlist
+
+
+def popularity(offer: Offer) -> float:
+    return (offer.rating or 0) * (offer.rating_count or 0)
+
+
+def research(args: ResearchArgs, call: Call) -> ResearchResult:
+    found = search_stores(SearchArgs(product=args.query, stores=args.stores), call)
+    budget = (call.requirements or {}).get("budget_inr")
+    affordable = [o for o in without_accessories(found.offers) if budget is None or o.price_inr <= budget]
+    candidates, seen = [], set()
+    for offer in sorted(affordable, key=popularity, reverse=True):
+        # The same listing twice, or variants of one listing (they share its rating and count), count once.
+        keys = {frozenset(words(offer.name))} | ({(offer.store, offer.rating, offer.rating_count)} if offer.rating_count else set())
+        if not keys & seen:
+            candidates.append(offer)
+        seen |= keys
+    candidates = candidates[:CANDIDATES]
+    if not candidates:
+        raise RuntimeError(f"None of the {len(found.offers)} products found is within the budget of ₹{budget:,.0f}")
+    return ResearchResult(query=args.query, stores=list(dict.fromkeys(args.stores)), budget_inr=budget,
+                          candidates=candidates, failed=found.failed, dropped=len(found.offers) - len(candidates))
+
+
+# --- agent.price: each candidate's cheapest offer across the stores ---
+
+class PriceArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class CandidatePrice(BaseModel):
+    name: str  # the candidate, as agent.research found it
+    searched_for: str
+    cheapest: Offer
+    offers: int  # offers for this product found across the stores, its own included
+    failed: list[StoreFailure]
+
+
+class PriceResult(BaseModel):
+    prices: list[CandidatePrice]  # in agent.research's order
+
+
+def short_name(name: str) -> str:
+    """The product without the spec list stores append to it: "ASUS TUF A15 (2026),Smartchoice,..." -> "ASUS TUF A15"."""
+    return " ".join(re.split(r"[,(|]| - ", name)[0].split()[:8])
+
+
+def sizes(name: str) -> set[str]:
+    return {f"{n}{unit.lower()}" for n, unit in re.findall(r"(\d+)\s*(GB|TB)\b", name, re.I)}
+
+
+def could_be(candidate: Offer, offer: Offer) -> bool:
+    """Cheap first cut: the offer's name has the candidate's short name and memory/storage sizes, at a plausible price."""
+    return (words(short_name(candidate.name)) <= words(offer.name) and sizes(candidate.name) <= sizes(offer.name)
+            and offer.price_inr >= candidate.price_inr / 2)
+
+
+class Verdict(BaseModel):
+    number: int
+    mismatch: str  # the detail that differs or that the listing leaves out; "" when it is exactly the product
+
+
+class SameListings(BaseModel):
+    listings: list[Verdict]
+
+
+def same_product(candidate: Offer, offers: list[Offer]) -> list[Offer]:
+    """The offers for exactly this product. Code drops the obvious misses; the LLM judges the rest by name, because
+    stores write one model's name in different ways and one series name covers several configurations."""
+    near = [o for o in offers if o.url != candidate.url and could_be(candidate, o)][:20]
+    if not near:
+        return []
+    listings = "\n".join(f"{i}. {o.name} (₹{o.price_inr:,.0f} on {o.store})" for i, o in enumerate(near, 1))
+    answer = agents.ask_llm(SameListings, agents.prompt("same_product"),
+                            f"Product:\n{candidate.name}\n\nListings:\n{listings}")
+    same = {v.number for v in answer.listings if not v.mismatch.strip()}
+    return [near[i - 1] for i in sorted(same) if 1 <= i <= len(near)]
+
+
+def price(args: PriceArgs, call: Call) -> PriceResult:
+    shortlist = ResearchResult.model_validate(call.input["agent.research"])
+    prices = []
+    for candidate in shortlist.candidates:
+        query = short_name(candidate.name)
+        try:
+            found = search_stores(SearchArgs(product=query, stores=shortlist.stores), call)
+            offers, failed = found.offers, found.failed
+        except RuntimeError as exc:  # no store found anything: the candidate's own offer still stands
+            offers, failed = [], [StoreFailure(store="all", reason=str(exc)[:200])]
+        same = {o.url: o for o in [candidate] + same_product(candidate, offers)}
+        prices.append(CandidatePrice(name=candidate.name, searched_for=query, offers=len(same), failed=failed,
+                                     cheapest=min(same.values(), key=lambda o: o.price_inr)))
+    return PriceResult(prices=prices)
 
 
 # --- notify.email ---
@@ -145,22 +233,19 @@ class EmailResult(BaseModel):
     offers: int
 
 
-def email_body(compared: CompareResult) -> str:
-    if not compared.offers:
-        return f"No offers found for {compared.product}."
-    lines = [f"Best offers for {compared.product}"
-             + (f" (budget ₹{compared.max_price:,.0f})" if compared.max_price else "") + ":", ""]
-    for rank, offer in enumerate(compared.offers, 1):
-        flag = "" if offer.under_max_price is None else ("  [within budget]" if offer.under_max_price else "  [over budget]")
-        lines += [f"{rank}. ₹{offer.price_inr:,.0f} on {offer.store}{flag}", f"   {offer.name}", f"   {offer.url}", ""]
+def email_body(prices: PriceResult) -> str:
+    lines = ["The cheapest offer for each product on the shortlist:", ""]
+    for rank, found in enumerate(prices.prices, 1):
+        offer = found.cheapest
+        lines += [f"{rank}. ₹{offer.price_inr:,.0f} on {offer.store}", f"   {offer.name}", f"   {offer.url}", ""]
     return "\n".join(lines)
 
 
 def send_email(args: EmailArgs, call: Call) -> EmailResult:
     """One email per step: a row keyed by the step is written first and marked sent once SMTP accepts the email, so a
     retry after that sends nothing. Only a crash between SMTP accepting it and the mark can send it twice."""
-    compared = CompareResult.model_validate(call.input["offers.compare"])
-    to, body = settings.notify_email, email_body(compared)
+    prices = PriceResult.model_validate(call.input["agent.price"])
+    to, body = settings.notify_email, email_body(prices)
     with SessionLocal() as db:
         db.execute(insert(Notification)
                    .values(step_id=call.step_id, run_id=call.run_id, to_address=to, subject=args.subject, body=body)
@@ -178,20 +263,19 @@ def send_email(args: EmailArgs, call: Call) -> EmailResult:
                 smtp.send_message(message)
             notification.sent_at = func.now()
             db.commit()
-    return EmailResult(to=notification.to_address, subject=notification.subject, offers=len(compared.offers))
+    return EmailResult(to=notification.to_address, subject=notification.subject, offers=len(prices.prices))
 
 
 TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
-    Tool("stores.search",
-         "Searches Indian online stores (Amazon, Flipkart, Reliance Digital, Vijay Sales) for a product and returns "
-         "their top results with prices. Results include other models and accessories; compare them before use.",
-         SearchArgs, SearchResult, search_stores),
-    Tool("offers.compare",
-         "Keeps only the offers for exactly this product, drops accessories and duplicates, and ranks them "
-         "cheapest first, flagging which are within max_price.",
-         CompareArgs, CompareResult, compare_offers, input_from=("stores.search",)),
-    Tool("notify.email", "Emails the operator the ranked offers, with prices and links.",
-         EmailArgs, EmailResult, send_email, requires_approval=True, input_from=("offers.compare",)),
+    Tool("agent.research",
+         "Research agent: searches the stores for the kind of product the shopper wants and returns a shortlist of "
+         "the best-rated products within the budget from the requirements. The first step of a shopping research plan.",
+         ResearchArgs, ResearchResult, research),
+    Tool("agent.price",
+         "Price agent: searches every store for each product on the shortlist and returns its cheapest offer.",
+         PriceArgs, PriceResult, price, input_from=("agent.research",)),
+    Tool("notify.email", "Emails the operator the cheapest offer for each product on the shortlist, with links.",
+         EmailArgs, EmailResult, send_email, requires_approval=True, input_from=("agent.price",)),
 ]}
 
 

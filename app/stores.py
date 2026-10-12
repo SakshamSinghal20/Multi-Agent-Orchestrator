@@ -16,6 +16,7 @@ USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.3
               "(KHTML, like Gecko) Chrome/129.0 Safari/537.36")
 MAX_RESULTS = 10
 PRICE = re.compile(r"₹\s*([\d,]+(?:\.\d+)?)")
+FLIPKART_RATING = re.compile(r"(\d(?:\.\d)?)\s+([\d,]+)\s+Ratings")  # "4.3 1,202 Ratings"
 
 
 def rupees(text: str | None) -> float | None:
@@ -23,7 +24,13 @@ def rupees(text: str | None) -> float | None:
     return float(match.group(1).replace(",", "")) if match else None
 
 
-# Each parser turns a search page into [{name, price_inr, url}].
+def count(text: str | None) -> int | None:
+    digits = re.sub(r"\D", "", text or "")
+    return int(digits) if digits else None
+
+
+# Each parser turns a search page into [{name, price_inr, url}], plus rating (out of 5) and rating_count where the
+# store shows them.
 # ponytail: selectors are tied to each site's current markup and break on a redesign.
 # tests/fixtures has a saved page per store; refresh it and the parser together.
 
@@ -33,9 +40,12 @@ def parse_amazon(html: str) -> list[dict]:
         name = " ".join(h2.text(strip=True) for h2 in card.css("h2"))  # brand and title are separate headings
         price = card.css_first("span.a-price span.a-offscreen")
         asin = card.attributes.get("data-asin")
+        stars = card.css_first("span.a-icon-alt")  # "4.1 out of 5 stars"
+        ratings = card.css_first("a[href*='customerReviews']")  # aria-label "1,234 ratings"
         if name and price and asin:
-            offers.append({"name": name, "price_inr": rupees(price.text()),
-                           "url": f"https://www.amazon.in/dp/{asin}"})
+            offers.append({"name": name, "price_inr": rupees(price.text()), "url": f"https://www.amazon.in/dp/{asin}",
+                           "rating": float(stars.text().split()[0]) if stars else None,
+                           "rating_count": count(ratings.attributes.get("aria-label")) if ratings else None})
     return offers
 
 
@@ -57,6 +67,9 @@ def parse_flipkart(html: str) -> list[dict]:
             product.setdefault("name", name)
         if (price := rupees(link.text())) is not None:
             product.setdefault("price_inr", price)
+        if rating := FLIPKART_RATING.search(link.text(separator=" ")):
+            product.setdefault("rating", float(rating[1]))
+            product.setdefault("rating_count", count(rating[2]))
     return [p for p in products.values() if "name" in p and "price_inr" in p]
 
 

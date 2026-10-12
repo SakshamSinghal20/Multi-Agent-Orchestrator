@@ -8,9 +8,9 @@ from app.runs import create_run, transition
 from app.schemas import Plan, RunStatus
 from app.worker import Worker
 
-TWO_STEPS = {"summary": "Search and rank.", "steps": [
-    {"id": "s1", "purpose": "Search", "tool": "stores.search", "args": {"product": "Sony WH-1000XM5"}, "depends_on": []},
-    {"id": "s2", "purpose": "Rank", "tool": "offers.compare", "args": {"product": "Sony WH-1000XM5"}, "depends_on": ["s1"]},
+TWO_STEPS = {"summary": "Shortlist and price.", "steps": [
+    {"id": "s1", "purpose": "Shortlist", "tool": "agent.research", "args": {"query": "Sony WH-1000XM5"}, "depends_on": []},
+    {"id": "s2", "purpose": "Price", "tool": "agent.price", "args": {}, "depends_on": ["s1"]},
 ]}
 
 
@@ -44,11 +44,11 @@ def test_valid_plan_is_saved_and_graph_waits_for_review(db, graph, monkeypatch):
     run = plan_run(db, graph)
     assert (run.status, run.plan_version, run.error) == ("PLAN_READY", 1, None)
     saved = db.execute(select(SavedPlan).where(SavedPlan.run_id == run.id)).scalar_one()
-    assert (saved.version, saved.summary) == (1, "Search and rank.")
+    assert (saved.version, saved.summary) == (1, "Shortlist and price.")
     steps = db.execute(select(Step).where(Step.plan_id == saved.id).order_by(Step.position)).scalars().all()
     assert [(s.step_key, s.tool, s.arguments, s.depends_on) for s in steps] == [
-        ("s1", "stores.search", {"product": "Sony WH-1000XM5"}, []),
-        ("s2", "offers.compare", {"product": "Sony WH-1000XM5"}, ["s1"]),
+        ("s1", "agent.research", {"query": "Sony WH-1000XM5"}, []),
+        ("s2", "agent.price", {}, ["s1"]),
     ]
     assert event_types(db, run.id) == ["RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED"]
     plan_saved = db.execute(select(AuditEvent).where(AuditEvent.run_id == run.id, AuditEvent.event_type == "PLAN_SAVED")).scalar_one()
@@ -60,7 +60,7 @@ def test_valid_plan_is_saved_and_graph_waits_for_review(db, graph, monkeypatch):
 
 @pytest.mark.parametrize("step, reason", [
     ({"tool": "rm_rf"}, "unknown tool 'rm_rf'"),
-    ({"args": {"query": "hello"}}, "bad args for stores.search"),
+    ({"args": {"product": "hello"}}, "bad args for agent.research"),
     ({"depends_on": ["s2"]}, "depends_on 's2' is not an earlier step"),
 ])
 def test_invalid_plan_fails_planning_with_reason(db, graph, monkeypatch, step, reason):
@@ -109,7 +109,7 @@ def test_registry_follows_code_and_switches_tools_off(db, graph, monkeypatch):
     try:
         assert "notify.email" not in active_tools()
         plan_run(db, graph)
-        assert offered == [{"stores.search", "offers.compare"}]
+        assert offered == [set(TOOLS) - {"notify.email"}]
     finally:
         rows["notify.email"].active = True
         db.commit()

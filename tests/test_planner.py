@@ -4,8 +4,8 @@ from app.graph import validate
 from app.tools import TOOLS
 from app.schemas import Plan
 
-SEARCH = {"tool": "stores.search", "args": {"product": "Sony WH-1000XM5"}}
-COMPARE = {"tool": "offers.compare", "args": {"product": "Sony WH-1000XM5"}}
+RESEARCH = {"tool": "agent.research", "args": {"query": "gaming laptop"}}
+PRICE = {"tool": "agent.price", "args": {}}
 EMAIL = {"tool": "notify.email", "args": {"subject": "Deals"}}
 
 
@@ -18,7 +18,7 @@ def plan(*steps, summary="Test plan"):
 
 
 def test_valid_plan_has_no_errors():
-    assert validate(plan(SEARCH, COMPARE, EMAIL)) == []
+    assert validate(plan(RESEARCH, PRICE, EMAIL)) == []
 
 
 def test_empty_plan_explains_why():
@@ -29,27 +29,27 @@ def test_empty_plan_explains_why():
 
 def test_approval_tool_must_be_the_final_step():
     assert "step s3: notify.email needs approval, so it can only be the final step" in validate(
-        plan(SEARCH, COMPARE, EMAIL, {**EMAIL, "depends_on": ["s2"]}))
+        plan(RESEARCH, PRICE, EMAIL, {**EMAIL, "depends_on": ["s2"]}))
 
 
 def test_step_must_depend_on_the_tool_it_reads():
-    assert validate(plan(SEARCH, {**COMPARE, "depends_on": []})) == [
-        "step s2: offers.compare reads the stores.search result, so it must depend on that step"
+    assert validate(plan(RESEARCH, {**PRICE, "depends_on": []})) == [
+        "step s2: agent.price reads the agent.research result, so it must depend on that step"
     ]
-    assert validate(plan(SEARCH, EMAIL)) == [
-        "step s2: notify.email reads the offers.compare result, so it must depend on that step"
+    assert validate(plan(RESEARCH, EMAIL)) == [
+        "step s2: notify.email reads the agent.price result, so it must depend on that step"
     ]
 
 
 def test_bad_args_are_reported():
-    [error] = validate(plan({"tool": "stores.search", "args": {"product": "x", "stores": ["croma"]}}))
-    assert error.startswith("step s1: bad args for stores.search")
+    [error] = validate(plan({"tool": "agent.research", "args": {"query": "laptop", "stores": ["croma"]}}))
+    assert error.startswith("step s1: bad args for agent.research")
 
 
 def test_step_may_read_a_tool_through_another_step():
-    tools = {**TOOLS, "notify.email": replace(TOOLS["notify.email"], input_from=("stores.search", "offers.compare"))}
-    assert validate(plan(SEARCH, COMPARE, EMAIL), tools) == []  # email depends on s2 only, which depends on s1
-    assert validate(plan(SEARCH, COMPARE, {**EMAIL, "depends_on": []}), tools) == [
-        "step s3: notify.email reads the stores.search result, so it must depend on that step",
-        "step s3: notify.email reads the offers.compare result, so it must depend on that step",
+    tools = {**TOOLS, "notify.email": replace(TOOLS["notify.email"], input_from=("agent.research", "agent.price"))}
+    assert validate(plan(RESEARCH, PRICE, EMAIL), tools) == []  # email depends on s2 only, which depends on s1
+    assert validate(plan(RESEARCH, PRICE, {**EMAIL, "depends_on": []}), tools) == [
+        "step s3: notify.email reads the agent.research result, so it must depend on that step",
+        "step s3: notify.email reads the agent.price result, so it must depend on that step",
     ]
