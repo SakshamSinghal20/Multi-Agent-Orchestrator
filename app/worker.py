@@ -1,12 +1,13 @@
 """Leases runs that need work and drives them through the graph. Run with: python -m app.worker"""
 
 import logging
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from langgraph.types import Command
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
 from app.db import Run, SessionLocal
 from app.graph import build_graph, open_checkpointer
@@ -14,8 +15,8 @@ from app.schemas import RunStatus
 from app.tools import sync_registry
 
 log = logging.getLogger(__name__)
-# ponytail: fixed lease, no heartbeat. A run whose steps take longer than this can be picked up twice;
-# the lease check before every write and the tools' idempotency keys keep that safe. Add a heartbeat if runs get long.
+# A worker renews its lease every LEASE_SECONDS / 3 while it drives a run, so a long step (minutes of page fetches
+# and LLM calls) keeps it. A worker that dies stops renewing, and another claims the run within LEASE_SECONDS.
 LEASE_SECONDS = 360
 
 
@@ -63,14 +64,27 @@ class Worker:
         run_id = self.claim(target_run_id)
         if run_id is None:
             return False
+        stop = threading.Event()
+        heartbeat = threading.Thread(target=self.renew_lease, args=(run_id, stop), daemon=True)
+        heartbeat.start()
         try:
             self.process(run_id)
         except Exception:
             # The lease is kept, so the run is retried only after it expires instead of in a tight loop.
             log.exception("Worker failed while processing run %s", run_id)
             raise
+        finally:
+            stop.set()
+            heartbeat.join()
         self.release(run_id)
         return True
+
+    def renew_lease(self, run_id: uuid.UUID, stop: threading.Event) -> None:
+        while not stop.wait(LEASE_SECONDS / 3):
+            with SessionLocal() as db:
+                db.execute(update(Run).where(Run.id == run_id, Run.lease_owner == self.worker_id)
+                           .values(lease_until=utcnow() + timedelta(seconds=LEASE_SECONDS)))
+                db.commit()
 
     def process(self, run_id: uuid.UUID) -> None:
         with SessionLocal() as db:

@@ -29,6 +29,11 @@ MAX_ATTEMPTS = 3
 RETRY_DELAY_SECONDS = 1.0
 
 
+class LeaseLost(Exception):
+    """The worker's lease on the run ran out, so another worker may hold it now. The node stops without writing, the
+    graph stays at that node in its checkpoint, and whoever claims the run next continues from there."""
+
+
 class State(TypedDict, total=False):
     run_id: str
     status: str
@@ -185,8 +190,10 @@ def dispatch(state: State, config: RunnableConfig) -> State:
     owner = config["configurable"]["worker_id"]
     with SessionLocal() as db:
         run = db.get(Run, run_id)
-        if run.status not in (RunStatus.EXECUTING, RunStatus.AWAITING_APPROVAL) or not holds_lease(run, owner):
+        if run.status not in (RunStatus.EXECUTING, RunStatus.AWAITING_APPROVAL):
             return {"status": run.status}
+        if not holds_lease(run, owner):
+            raise LeaseLost(run_id)
         step = next_step(db, run)
         if step is None:
             run = transition(db, run_id, RunStatus.COMPLETED, expected_version=run.state_version,
@@ -219,13 +226,14 @@ def dispatch(state: State, config: RunnableConfig) -> State:
             args = tool.args_model.model_validate(arguments)
             result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id, input=tool_input,
                                                                          requirements=requirements)))
-            return record_step(run_id, step_id, owner, attempt, result=result.model_dump())
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"[:500]
             status = record_step(run_id, step_id, owner, attempt, error=error)["status"]
             if status != RunStatus.EXECUTING:
                 return {"status": status}
             time.sleep(RETRY_DELAY_SECONDS * attempt)
+            continue
+        return record_step(run_id, step_id, owner, attempt, result=result.model_dump())
 
 
 def record_step(run_id: uuid.UUID, step_id: uuid.UUID, owner: str, attempt: int,
@@ -233,8 +241,10 @@ def record_step(run_id: uuid.UUID, step_id: uuid.UUID, owner: str, attempt: int,
     """Saves one attempt. Success completes the step; the last failed attempt fails the step and the run."""
     with SessionLocal() as db:
         run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
-        if run.status != RunStatus.EXECUTING or not holds_lease(run, owner):
+        if run.status != RunStatus.EXECUTING:
             return {"status": run.status}
+        if not holds_lease(run, owner):
+            raise LeaseLost(run_id)
         step = db.get(Step, step_id)
         step.attempts = attempt
         if error is None:

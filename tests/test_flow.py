@@ -1,3 +1,4 @@
+import time
 import uuid
 from dataclasses import replace
 from datetime import timedelta
@@ -12,6 +13,7 @@ from app.db import AuditEvent, Notification, Plan, Run, Step
 from app.main import app as api_app
 from app.schemas import Plan as PlanSchema
 from app.tools import TOOLS, Call, EmailArgs
+from app import worker as worker_module
 from app.worker import Worker, utcnow
 
 api = TestClient(api_app)
@@ -248,3 +250,46 @@ def test_expired_lease_is_reclaimed(db):
     second.process(run_id)
     second.release(run_id)
     assert run_json(run_id)["status"] == "PLAN_READY"
+
+
+def test_a_lost_lease_stops_the_step_and_the_next_worker_finishes_it(db, monkeypatch):
+    run_id = make_run()
+    Worker().tick(run_id)
+    decide(run_id, "confirm")
+    real = TOOLS["agent.research"]
+    calls = 0
+
+    def slow_research(args, call):
+        """The first call outlives the lease: another worker has taken the run by the time it returns."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            from app.db import SessionLocal
+            with SessionLocal() as other:
+                taken = other.get(Run, run_id)
+                taken.lease_owner, taken.lease_until = "someone-else", utcnow() - timedelta(seconds=1)
+                other.commit()
+        return real.fn(args, call)
+
+    monkeypatch.setitem(TOOLS, "agent.research", replace(real, fn=slow_research))
+    with pytest.raises(graph_module.LeaseLost):
+        Worker("first").tick(run_id)
+    assert [s.status for s in steps(db, run_id)] == ["PENDING", "PENDING", "PENDING"]  # nothing written, no spinning
+    assert Worker("second").tick(run_id)
+    assert run_json(run_id)["status"] == "AWAITING_APPROVAL" and calls == 2
+
+
+def test_the_lease_is_renewed_while_a_long_step_runs(db, monkeypatch):
+    monkeypatch.setattr(worker_module, "LEASE_SECONDS", 0.3)
+    run_id = make_run()
+    Worker().tick(run_id)
+    decide(run_id, "confirm")
+    real = TOOLS["agent.research"]
+
+    def slow_research(args, call):
+        time.sleep(1)  # three lease lengths
+        return real.fn(args, call)
+
+    monkeypatch.setitem(TOOLS, "agent.research", replace(real, fn=slow_research))
+    assert Worker().tick(run_id)
+    assert run_json(run_id)["status"] == "AWAITING_APPROVAL"

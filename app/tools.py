@@ -103,7 +103,7 @@ def without_accessories(offers: list[Offer]) -> list[Offer]:
 
 # --- agent.research: the shortlist, from the stores' own search pages ---
 
-CANDIDATES = 8
+CANDIDATES = 5  # each LLM agent spends ~90 s per candidate on a local 9b model
 
 
 class ResearchArgs(BaseModel):
@@ -166,18 +166,13 @@ class PriceResult(BaseModel):
     prices: list[CandidatePrice]  # in agent.research's order
 
 
-def short_name(name: str) -> str:
-    """The product without the spec list stores append to it: "ASUS TUF A15 (2026),Smartchoice,..." -> "ASUS TUF A15"."""
-    return " ".join(re.split(r"[,(|]| - ", name)[0].split()[:8])
-
-
 def sizes(name: str) -> set[str]:
     return {f"{n}{unit.lower()}" for n, unit in re.findall(r"(\d+)\s*(GB|TB)\b", name, re.I)}
 
 
 def could_be(candidate: Offer, offer: Offer) -> bool:
     """Cheap first cut: the offer's name has the candidate's short name and memory/storage sizes, at a plausible price."""
-    return (words(short_name(candidate.name)) <= words(offer.name) and sizes(candidate.name) <= sizes(offer.name)
+    return (words(stores.short_name(candidate.name)) <= words(offer.name) and sizes(candidate.name) <= sizes(offer.name)
             and offer.price_inr >= candidate.price_inr / 2)
 
 
@@ -207,7 +202,7 @@ def price(args: PriceArgs, call: Call) -> PriceResult:
     shortlist = ResearchResult.model_validate(call.input["agent.research"])
     prices = []
     for candidate in shortlist.candidates:
-        query = short_name(candidate.name)
+        query = stores.short_name(candidate.name)
         try:
             found = search_stores(SearchArgs(product=query, stores=shortlist.stores), call)
             offers, failed = found.offers, found.failed
@@ -274,6 +269,14 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
     Tool("agent.price",
          "Price agent: searches every store for each product on the shortlist and returns its cheapest offer.",
          PriceArgs, PriceResult, price, input_from=("agent.research",)),
+    Tool("agent.specs",
+         "Specs agent: reads each shortlisted product's page and searches the web for its specifications, and gives "
+         "each product's value for every criterion in the requirements, with its source.",
+         agents.SpecsArgs, agents.SpecsResult, agents.specs, input_from=("agent.research",)),
+    Tool("agent.review",
+         "Review agent: reads each shortlisted product's customer reviews and review articles on the web, and lists "
+         "its pros and cons, with sources.",
+         agents.ReviewArgs, agents.ReviewResult, agents.review, input_from=("agent.research",)),
     Tool("notify.email", "Emails the operator the cheapest offer for each product on the shortlist, with links.",
          EmailArgs, EmailResult, send_email, requires_approval=True, input_from=("agent.price",)),
 ]}

@@ -110,20 +110,34 @@ STORES: dict[str, Store] = {
 }
 
 
-def fetch_http(url: str) -> str:
-    response = httpx.get(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en-IN,en;q=0.9"},
-                         follow_redirects=True, timeout=15)
+def short_name(name: str) -> str:
+    """The product without the spec list stores append to it: "ASUS TUF A15 (2026),Smartchoice,..." -> "ASUS TUF A15"."""
+    return " ".join(re.split(r"[,(|]| - ", name)[0].split()[:8])
+
+
+def fetch_http(url: str, allowed: Callable[[str], bool] | None = None) -> str:
+    """`allowed` is checked for every request, redirects included."""
+    def check(request: httpx.Request) -> None:
+        if allowed and not allowed(str(request.url)):
+            raise ValueError(f"refused to fetch {request.url}")
+
+    with httpx.Client(headers={"User-Agent": USER_AGENT, "Accept-Language": "en-IN,en;q=0.9"},
+                      follow_redirects=True, timeout=15, event_hooks={"request": [check]}) as client:
+        response = client.get(url)
     response.raise_for_status()
     return response.text
 
 
-def fetch_browser(url: str) -> str:
+def fetch_browser(url: str, allowed: Callable[[str], bool] | None = None) -> str:
+    """`allowed` is checked for every request the page makes; the others are blocked."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page(user_agent=USER_AGENT, locale="en-IN")
+            if allowed:
+                page.route("**/*", lambda route: route.continue_() if allowed(route.request.url) else route.abort())
             response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)
             if response and response.status >= 400:
                 raise RuntimeError(f"HTTP {response.status}")
