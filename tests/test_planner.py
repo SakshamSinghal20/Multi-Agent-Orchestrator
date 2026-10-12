@@ -6,6 +6,11 @@ from app.schemas import Plan
 
 RESEARCH = {"tool": "agent.research", "args": {"query": "gaming laptop"}}
 PRICE = {"tool": "agent.price", "args": {}}
+SPECS = {"tool": "agent.specs", "args": {}}
+REVIEW = {"tool": "agent.review", "args": {}}
+CRITIC = {"tool": "agent.critic", "args": {}}
+DECISION = {"tool": "agent.decision", "args": {}}
+TEAM = (RESEARCH, PRICE, SPECS, REVIEW, CRITIC, DECISION)  # chained: each step reaches all earlier ones
 EMAIL = {"tool": "notify.email", "args": {"subject": "Deals"}}
 
 
@@ -18,7 +23,7 @@ def plan(*steps, summary="Test plan"):
 
 
 def test_valid_plan_has_no_errors():
-    assert validate(plan(RESEARCH, PRICE, EMAIL)) == []
+    assert validate(plan(*TEAM, EMAIL)) == []
 
 
 def test_empty_plan_explains_why():
@@ -28,8 +33,8 @@ def test_empty_plan_explains_why():
 
 
 def test_approval_tool_must_be_the_final_step():
-    assert "step s3: notify.email needs approval, so it can only be the final step" in validate(
-        plan(RESEARCH, PRICE, EMAIL, {**EMAIL, "depends_on": ["s2"]}))
+    assert "step s7: notify.email needs approval, so it can only be the final step" in validate(
+        plan(*TEAM, EMAIL, {**EMAIL, "depends_on": ["s6"]}))
 
 
 def test_step_must_depend_on_the_tool_it_reads():
@@ -37,7 +42,12 @@ def test_step_must_depend_on_the_tool_it_reads():
         "step s2: agent.price reads the agent.research result, so it must depend on that step"
     ]
     assert validate(plan(RESEARCH, EMAIL)) == [
-        "step s2: notify.email reads the agent.price result, so it must depend on that step"
+        "step s2: notify.email reads the agent.decision result, so it must depend on that step"
+    ]
+    # The critic needs price, specs and review; reaching them through each other counts.
+    assert validate(plan(RESEARCH, PRICE, {**CRITIC, "depends_on": ["s2"]})) == [
+        "step s3: agent.critic reads the agent.specs result, so it must depend on that step",
+        "step s3: agent.critic reads the agent.review result, so it must depend on that step",
     ]
 
 

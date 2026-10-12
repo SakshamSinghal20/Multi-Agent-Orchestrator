@@ -225,22 +225,35 @@ class EmailArgs(BaseModel):
 class EmailResult(BaseModel):
     to: str
     subject: str
-    offers: int
+    pick: str
 
 
-def email_body(prices: PriceResult) -> str:
-    lines = ["The cheapest offer for each product on the shortlist:", ""]
-    for rank, found in enumerate(prices.prices, 1):
-        offer = found.cheapest
-        lines += [f"{rank}. ₹{offer.price_inr:,.0f} on {offer.store}", f"   {offer.name}", f"   {offer.url}", ""]
-    return "\n".join(lines)
+def email_body(decision: agents.DecisionResult, requirements: dict | None) -> str:
+    req = requirements or {}
+    budget = f" (budget ₹{req['budget_inr']:,.0f})" if req.get("budget_inr") else ""
+    pick = decision.pick
+    lines = [f"Recommended {req.get('category') or 'product'}{budget}:", "",
+             pick.name, f"₹{pick.price_inr:,.0f} on {pick.store}: {pick.url}", "", f"Why: {pick.why}", ""]
+    if decision.runners_up:
+        lines += ["Runners-up:"]
+        for rank, choice in enumerate(decision.runners_up, 1):
+            lines += [f"{rank}. {choice.name}", f"   ₹{choice.price_inr:,.0f} on {choice.store}: {choice.url}",
+                      f"   {choice.why}"]
+        lines += [""]
+    if decision.caveats:
+        lines += ["Before you buy:"] + [f"- {caveat}" for caveat in decision.caveats] + [""]
+    if decision.issues:
+        lines += ["Problems the critic found:"]
+        for product in dict.fromkeys(i.product for i in decision.issues):
+            lines += [f"{product}:"] + [f"- [{i.severity}] {i.issue}" for i in decision.issues if i.product == product]
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def send_email(args: EmailArgs, call: Call) -> EmailResult:
     """One email per step: a row keyed by the step is written first and marked sent once SMTP accepts the email, so a
     retry after that sends nothing. Only a crash between SMTP accepting it and the mark can send it twice."""
-    prices = PriceResult.model_validate(call.input["agent.price"])
-    to, body = settings.notify_email, email_body(prices)
+    decision = agents.DecisionResult.model_validate(call.input["agent.decision"])
+    to, body = settings.notify_email, email_body(decision, call.requirements)
     with SessionLocal() as db:
         db.execute(insert(Notification)
                    .values(step_id=call.step_id, run_id=call.run_id, to_address=to, subject=args.subject, body=body)
@@ -258,7 +271,7 @@ def send_email(args: EmailArgs, call: Call) -> EmailResult:
                 smtp.send_message(message)
             notification.sent_at = func.now()
             db.commit()
-    return EmailResult(to=notification.to_address, subject=notification.subject, offers=len(prices.prices))
+    return EmailResult(to=notification.to_address, subject=notification.subject, pick=decision.pick.name)
 
 
 TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
@@ -277,8 +290,16 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
          "Review agent: reads each shortlisted product's customer reviews and review articles on the web, and lists "
          "its pros and cons, with sources.",
          agents.ReviewArgs, agents.ReviewResult, agents.review, input_from=("agent.research",)),
-    Tool("notify.email", "Emails the operator the cheapest offer for each product on the shortlist, with links.",
-         EmailArgs, EmailResult, send_email, requires_approval=True, input_from=("agent.price",)),
+    Tool("agent.critic",
+         "Critic agent: checks every shortlisted product against the requirements and criteria, using its price, "
+         "specs and reviews, and lists each one's problems.",
+         agents.CriticArgs, agents.CriticResult, agents.critic,
+         input_from=("agent.price", "agent.specs", "agent.review")),
+    Tool("agent.decision",
+         "Decision agent: picks the best product for the shopper, with why, runners-up and caveats.",
+         agents.DecisionArgs, agents.DecisionResult, agents.decision, input_from=("agent.critic",)),
+    Tool("notify.email", "Emails the operator the recommendation: the pick and why, runners-up and the critic's issues.",
+         EmailArgs, EmailResult, send_email, requires_approval=True, input_from=("agent.decision",)),
 ]}
 
 

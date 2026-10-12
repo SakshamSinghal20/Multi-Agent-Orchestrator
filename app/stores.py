@@ -112,7 +112,7 @@ STORES: dict[str, Store] = {
 
 def short_name(name: str) -> str:
     """The product without the spec list stores append to it: "ASUS TUF A15 (2026),Smartchoice,..." -> "ASUS TUF A15"."""
-    return " ".join(re.split(r"[,(|]| - ", name)[0].split()[:8])
+    return " ".join(re.split(r"[,(|]| - | with ", name)[0].split()[:8])
 
 
 def fetch_http(url: str, allowed: Callable[[str], bool] | None = None) -> str:
@@ -129,13 +129,14 @@ def fetch_http(url: str, allowed: Callable[[str], bool] | None = None) -> str:
 
 
 def fetch_browser(url: str, allowed: Callable[[str], bool] | None = None) -> str:
-    """`allowed` is checked for every request the page makes; the others are blocked."""
+    """`allowed` is checked for every request the page makes; the others are blocked. Service workers are blocked
+    too, since their requests skip the check. ponytail: WebSockets aren't checked; route_web_socket if that matters."""
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
-            page = browser.new_page(user_agent=USER_AGENT, locale="en-IN")
+            page = browser.new_page(user_agent=USER_AGENT, locale="en-IN", service_workers="block" if allowed else "allow")
             if allowed:
                 page.route("**/*", lambda route: route.continue_() if allowed(route.request.url) else route.abort())
             response = page.goto(url, wait_until="domcontentloaded", timeout=30_000)

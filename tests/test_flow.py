@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 
-from app import agents, graph as graph_module, stores, tools as tools_module
+from app import agents, graph as graph_module, stores, tools as tools_module, web
 from app.db import AuditEvent, Notification, Plan, Run, Step
 from app.main import app as api_app
 from app.schemas import Plan as PlanSchema
@@ -18,21 +18,35 @@ from app.worker import Worker, utcnow
 
 api = TestClient(api_app)
 FIXTURES = Path(__file__).parent / "fixtures"
-GOAL = "Find the cheapest Sony WH-1000XM5 in India and email me the best 3 offers"
+GOAL = "I want Sony WH-1000XM5 headphones; find the best deal and email me"
+TEAM = ["agent.research", "agent.price", "agent.specs", "agent.review", "agent.critic", "agent.decision"]
 
 
 def plan(goal=None, tools=None, requirements=None):
+    after = {"agent.research": [], "agent.critic": ["s2", "s3", "s4"], "agent.decision": ["s5"]}
     return PlanSchema.model_validate({
-        "summary": "Shortlist the headphones, price each one, and email the cheapest offers.",
-        "steps": [
-            {"id": "s1", "purpose": "Shortlist the products", "tool": "agent.research",
-             "args": {"query": "Sony WH-1000XM5"}, "depends_on": []},
-            {"id": "s2", "purpose": "Find each one's cheapest offer", "tool": "agent.price",
-             "args": {}, "depends_on": ["s1"]},
-            {"id": "s3", "purpose": "Email the best offers", "tool": "notify.email",
-             "args": {"subject": "Sony WH-1000XM5 deals"}, "depends_on": ["s2"]},
-        ],
+        "summary": "Research the headphones, decide, and email the recommendation.",
+        "steps": [{"id": f"s{i}", "purpose": tool, "tool": tool, "args": {"query": "Sony WH-1000XM5"} if i == 1 else {},
+                   "depends_on": after.get(tool, ["s1"])} for i, tool in enumerate(TEAM, 1)]
+                 + [{"id": "s7", "purpose": "Email the recommendation", "tool": "notify.email",
+                     "args": {"subject": "Sony WH-1000XM5: the pick"}, "depends_on": ["s6"]}],
     })
+
+
+def fake_llm(schema, system, human):
+    """The team's LLM calls, answered by schema: nothing the same elsewhere, no specs or reviews found, one issue
+    (and one for a product that isn't on the shortlist), and the second product picked."""
+    return {
+        tools_module.SameListings: lambda: schema(listings=[]),
+        agents.FoundSpecs: lambda: schema(specs=[]),
+        agents.FoundReview: lambda: schema(pros=[], cons=[]),
+        agents.FoundIssues: lambda: schema(issues=[agents.FoundIssue(product=1, severity="medium", issue="No reviews found"),
+                                                   agents.FoundIssue(product=99, severity="high", issue="Not on the list")]),
+        agents.FoundDecision: lambda: schema(pick=agents.FoundChoice(product=2, why="Best rated for the money"),
+                                             runners_up=[agents.FoundChoice(product=1, why="Cheaper"),
+                                                         agents.FoundChoice(product=2, why="Same as the pick")],
+                                             caveats=["Reviews weren't found"]),
+    }[schema]()
 
 
 class FakeSMTP:
@@ -60,8 +74,10 @@ def fakes(monkeypatch):
     monkeypatch.setattr(stores, "fetch_http", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text())
     monkeypatch.setattr(stores, "fetch_browser", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text())
     monkeypatch.setattr(tools_module.smtplib, "SMTP", FakeSMTP)
-    # The price agent's LLM judge: no other store's listing is the same product, so each keeps its own offer.
-    monkeypatch.setattr(agents, "ask_llm", lambda schema, system, human: schema(listings=[]))
+    monkeypatch.setattr(agents, "ask_llm", fake_llm)
+    # Specs and review read the web: nothing there.
+    monkeypatch.setattr(web, "search", lambda query, n: [])
+    monkeypatch.setattr(web, "page_text", lambda url, limit, focus: "")
     FakeSMTP.sent = []
 
 
@@ -99,7 +115,7 @@ def run_to_approval(worker=None):
     run_id = make_run()
     worker.tick(run_id)            # plan -> PLAN_READY
     assert decide(run_id, "confirm").status_code == 200
-    worker.tick(run_id)            # research and price run, then the email waits -> AWAITING_APPROVAL
+    worker.tick(run_id)            # the six agents run, then the email waits -> AWAITING_APPROVAL
     return worker, run_id
 
 
@@ -114,7 +130,7 @@ def test_complete_run_pauses_twice_and_sends_once(db):
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "PLAN_READY"
     saved_plan = api.get(f"/api/v1/runs/{run_id}/plan").json()
-    assert len(saved_plan["steps"]) == 3
+    assert len(saved_plan["steps"]) == 7
     assert saved_plan["requirements"]["category"] == "headphones"
 
     confirmed = decide(run_id, "confirm")
@@ -123,18 +139,25 @@ def test_complete_run_pauses_twice_and_sends_once(db):
 
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "AWAITING_APPROVAL"
-    research, price, send = steps(db, run_id)
-    assert (research.status, price.status, send.status) == ("COMPLETED", "COMPLETED", "AWAITING_APPROVAL")
-    candidates = research.result["candidates"]
-    assert 1 < len(candidates) <= 8 and {c["store"] for c in candidates} <= set(stores.STORES)
+    *agent_steps, send = steps(db, run_id)
+    assert [s.status for s in agent_steps] == ["COMPLETED"] * 6 and send.status == "AWAITING_APPROVAL"
+    research, price, specs, review, critic, decision = (s.result for s in agent_steps)
+    candidates = research["candidates"]
+    assert 1 < len(candidates) <= 5 and {c["store"] for c in candidates} <= set(stores.STORES)
     # price got the shortlist: one price per candidate, never dearer than the candidate's own offer.
-    prices = price.result["prices"]
-    assert [p["name"] for p in prices] == [c["name"] for c in candidates]
-    assert all(p["cheapest"]["price_inr"] <= c["price_inr"] for p, c in zip(prices, candidates))
+    assert [p["name"] for p in price["prices"]] == [c["name"] for c in candidates]
+    assert all(p["cheapest"]["price_inr"] <= c["price_inr"] for p, c in zip(price["prices"], candidates))
+    # Nothing on the web: every spec is unknown and no review points; the store rating still comes through.
+    assert {s["value"] for p in specs["products"] for s in p["specs"]} == {"unknown"}
+    assert review["products"][0]["rating"] == candidates[0]["rating"]
+    # The critic's issue for a product that isn't on the shortlist is dropped; the decision names real products.
+    assert critic["issues"] == [{"product": candidates[0]["name"], "severity": "medium", "issue": "No reviews found"}]
+    assert decision["pick"]["name"] == candidates[1]["name"] and decision["issues"] == critic["issues"]
+    assert [c["name"] for c in decision["runners_up"]] == [candidates[0]["name"]]
     approval = db.execute(select(AuditEvent).where(AuditEvent.run_id == run_id,
                                                    AuditEvent.event_type == "APPROVAL_REQUESTED")).scalar_one()
-    # The operator sees what will be emailed: everything upstream of the email step.
-    assert approval.payload["input"] == {"agent.research": research.result, "agent.price": price.result}
+    # The operator sees what the email is built from: everything upstream of the email step.
+    assert approval.payload["input"] == dict(zip(TEAM, (research, price, specs, review, critic, decision)))
     assert emails(db, run_id) == 0
 
     approved = decide(run_id, "approve")
@@ -143,19 +166,20 @@ def test_complete_run_pauses_twice_and_sends_once(db):
 
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "COMPLETED"
-    assert [s.status for s in steps(db, run_id)] == ["COMPLETED"] * 3
+    assert [s.status for s in steps(db, run_id)] == ["COMPLETED"] * 7
     assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
-    assert FakeSMTP.sent[0]["Subject"] == "Sony WH-1000XM5 deals"
-    assert prices[0]["cheapest"]["url"] in FakeSMTP.sent[0].get_content()
+    assert FakeSMTP.sent[0]["Subject"] == "Sony WH-1000XM5: the pick"
+    body = FakeSMTP.sent[0].get_content()
+    assert decision["pick"]["url"] in body and "Why: Best rated for the money" in body and "[medium] No reviews found" in body
     assert db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id)
                       .order_by(AuditEvent.sequence)).scalars().all() == [
-        "RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED", "PLAN_CONFIRMED", "STEP_COMPLETED", "STEP_COMPLETED",
+        "RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED", "PLAN_CONFIRMED", *["STEP_COMPLETED"] * 6,
         "APPROVAL_REQUESTED", "STEP_APPROVED", "STEP_COMPLETED", "RUN_COMPLETED",
     ]
 
     # Calling the tool again for the same step (a retry after a crash) sends nothing new.
-    send = steps(db, run_id)[2]
-    TOOLS["notify.email"].fn(EmailArgs(subject="again"), Call(run_id=run_id, step_id=send.id, input={"agent.price": price.result}))
+    send = steps(db, run_id)[-1]
+    TOOLS["notify.email"].fn(EmailArgs(subject="again"), Call(run_id=run_id, step_id=send.id, input={"agent.decision": decision}))
     assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
 
 
@@ -171,7 +195,7 @@ def test_rejecting_the_plan_or_the_step_sends_nothing(db):
     worker, run_id = run_to_approval(worker)
     rejected = decide(run_id, "reject")
     assert rejected.status_code == 200 and rejected.json()["status"] == "REJECTED"
-    assert steps(db, run_id)[2].status == "REJECTED"
+    assert steps(db, run_id)[-1].status == "REJECTED"
     assert emails(db, run_id) == 0
 
 
@@ -204,7 +228,7 @@ def test_failed_tool_call_is_retried_and_sends_once(db, monkeypatch):
     assert calls == 2
     assert run_json(run_id)["status"] == "COMPLETED"
     assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
-    assert steps(db, run_id)[2].attempts == 2
+    assert steps(db, run_id)[-1].attempts == 2
 
 
 def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
@@ -219,7 +243,7 @@ def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
     saved = run_json(run_id)
     assert saved["status"] == "EXECUTION_FAILED"
     assert "mail server is down" in saved["error"]
-    send = steps(db, run_id)[2]
+    send = steps(db, run_id)[-1]
     assert (send.status, send.attempts) == ("FAILED", graph_module.MAX_ATTEMPTS)
 
 
@@ -274,7 +298,7 @@ def test_a_lost_lease_stops_the_step_and_the_next_worker_finishes_it(db, monkeyp
     monkeypatch.setitem(TOOLS, "agent.research", replace(real, fn=slow_research))
     with pytest.raises(graph_module.LeaseLost):
         Worker("first").tick(run_id)
-    assert [s.status for s in steps(db, run_id)] == ["PENDING", "PENDING", "PENDING"]  # nothing written, no spinning
+    assert {s.status for s in steps(db, run_id)} == {"PENDING"}  # nothing written, no spinning
     assert Worker("second").tick(run_id)
     assert run_json(run_id)["status"] == "AWAITING_APPROVAL" and calls == 2
 

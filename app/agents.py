@@ -3,7 +3,7 @@
 import json
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from langchain.chat_models import init_chat_model
 from langchain_core.exceptions import OutputParserException
@@ -208,3 +208,142 @@ def review(args: ReviewArgs, call: "Call") -> ReviewResult:
                                       pros=[p for p in said.pros if p.source_url in sources][:5],
                                       cons=[p for p in said.cons if p.source_url in sources][:5]))
     return ReviewResult(products=products)
+
+
+# --- what the team found, product by product, for the critic and the decision agent ---
+
+def offers(call: "Call") -> list[dict]:
+    """Each candidate's best known offer: the price agent's cheapest, else the one research found."""
+    cheapest = {p["name"]: p["cheapest"] for p in call.input.get("agent.price", {}).get("prices", [])}
+    return [cheapest.get(product["name"], product) for product in shortlist(call)]
+
+
+def requirements_text(call: "Call") -> str:
+    req = call.requirements or {}
+    lines = [f"Looking for: {req.get('category') or 'unknown'}",
+             f"Budget: ₹{req['budget_inr']:,.0f}" if req.get("budget_inr") else "Budget: none given",
+             f"Uses: {', '.join(req.get('uses') or []) or 'none given'}",
+             f"Must have: {', '.join(req.get('must_haves') or []) or 'nothing stated'}"]
+    return "\n".join(lines + [f"Criterion {c['name']}: {c['target']}" for c in req.get("criteria", [])])
+
+
+def dossier(call: "Call") -> str:
+    specs = {p["name"]: p["specs"] for p in call.input.get("agent.specs", {}).get("products", [])}
+    reviews = {p["name"]: p for p in call.input.get("agent.review", {}).get("products", [])}
+    blocks = []
+    for number, (product, offer) in enumerate(zip(shortlist(call), offers(call)), 1):
+        name = product["name"]
+        lines = [f"Product {number}: {name}", f"Cheapest offer: ₹{offer['price_inr']:,.0f} on {offer['store']}",
+                 f"Store rating: {product.get('rating') or 'none'} from {product.get('rating_count') or 0} ratings"]
+        lines += [f"{s['criterion']}: {s['value']}" for s in specs.get(name, [])]
+        review = reviews.get(name, {})
+        lines += [f"Pro: {p['point']}" for p in review.get("pros", [])] + [f"Con: {p['point']}" for p in review.get("cons", [])]
+        if name in reviews and not review.get("pros") and not review.get("cons"):
+            lines.append("Reviews: none found")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+def by_name(text: str, products: list[dict]) -> str:
+    """"Product 2" -> the second product's short name. The LLM sees numbered products, and a small model keeps
+    using the numbers in its text even when told not to; the reader never sees them."""
+    def name(match: re.Match) -> str:
+        number = int(match[1])
+        return short_name(products[number - 1]["name"]) if 1 <= number <= len(products) else match[0]
+    return re.sub(r"\bProduct (\d+)\b", name, text)
+
+
+# --- agent.critic: what's wrong with each candidate ---
+
+Severity = Literal["high", "medium", "low"]
+
+
+class CriticArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class FoundIssue(BaseModel):
+    product: int  # its number on the shortlist
+    severity: Severity
+    issue: str
+
+
+class FoundIssues(BaseModel):
+    issues: list[FoundIssue]
+
+
+class Issue(BaseModel):
+    product: str
+    severity: Severity
+    issue: str
+
+
+class CriticResult(BaseModel):
+    issues: list[Issue]
+
+
+def critic(args: CriticArgs, call: "Call") -> CriticResult:
+    products = shortlist(call)
+    budget = (call.requirements or {}).get("budget_inr")
+    # The one fixed check: the shopper's own budget. Everything else is judged against the fetched criteria.
+    issues = [Issue(product=product["name"], severity="high",
+                    issue=f"Its cheapest offer, ₹{offer['price_inr']:,.0f}, is over the budget of ₹{budget:,.0f}")
+              for product, offer in zip(products, offers(call)) if budget and offer["price_inr"] > budget]
+    found = ask_llm(FoundIssues, prompt("critic"),
+                    f"Shopper's requirements:\n{requirements_text(call)}\n\n{dossier(call)}").issues
+    issues += [Issue(product=products[i.product - 1]["name"], severity=i.severity, issue=by_name(i.issue, products))
+               for i in found if 1 <= i.product <= len(products)]
+    return CriticResult(issues=list({(i.product, i.issue): i for i in issues}.values()))  # once each
+
+
+# --- agent.decision: the pick, and why ---
+
+class DecisionArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class FoundChoice(BaseModel):
+    product: int  # its number on the shortlist
+    why: str
+
+
+class FoundDecision(BaseModel):
+    pick: FoundChoice
+    runners_up: list[FoundChoice]
+    caveats: list[str]
+
+
+class Choice(BaseModel):
+    name: str
+    price_inr: float
+    store: str
+    url: str
+    why: str
+
+
+class DecisionResult(BaseModel):
+    pick: Choice
+    runners_up: list[Choice]
+    caveats: list[str]
+    issues: list[Issue]  # the critic's, so the report has them
+
+
+def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
+    products, best = shortlist(call), offers(call)
+    issues = [Issue.model_validate(i) for i in call.input.get("agent.critic", {}).get("issues", [])]
+    numbers = {product["name"]: number for number, product in enumerate(products, 1)}
+    found = ask_llm(FoundDecision, prompt("decision"),
+                    f"Shopper's requirements:\n{requirements_text(call)}\n\n{dossier(call)}\n\nThe critic's issues:\n"
+                    + ("\n".join(f"Product {numbers[i.product]} ({i.severity}): {i.issue}" for i in issues) or "none"))
+    if not 1 <= found.pick.product <= len(products):
+        # The retry loop asks again; a pick that isn't on the shortlist is never reported.
+        raise ValueError(f"The pick, product {found.pick.product}, is not on the shortlist of {len(products)}")
+
+    def choice(c: FoundChoice) -> Choice:
+        offer = best[c.product - 1]
+        return Choice(name=products[c.product - 1]["name"], price_inr=offer["price_inr"], store=offer["store"],
+                      url=offer["url"], why=by_name(c.why, products))
+
+    runners_up = [c for c in found.runners_up if 1 <= c.product <= len(products) and c.product != found.pick.product]
+    return DecisionResult(pick=choice(found.pick), runners_up=[choice(c) for c in runners_up[:2]],
+                          caveats=[by_name(c, products) for c in found.caveats[:5]], issues=issues)

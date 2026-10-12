@@ -218,3 +218,38 @@ def test_ask_llm_shows_a_reply_that_misses_the_schema_back_to_the_model(monkeypa
     first, second = asked
     assert '"source_url"' in first[0].content  # the schema is in the instructions
     assert second[2].content == '{"pros": ["Fast"]}' and "pros.0 Input should be a valid dictionary" in second[3].content
+
+
+# --- agent.critic and agent.decision ---
+
+def team_call(**kw):
+    products = [{"name": "Acer Nitro V", "store": "amazon", "price_inr": 72_000, "url": "https://a/1"},
+                {"name": "HP Victus", "store": "flipkart", "price_inr": 98_000, "url": "https://f/2"}]
+    prices = {"prices": [{"name": "Acer Nitro V", "cheapest": products[0]},
+                         {"name": "HP Victus", "cheapest": {**products[1], "price_inr": 104_000, "store": "vijaysales"}}]}
+    return call(input={"agent.research": {"candidates": products}, "agent.price": prices, **kw},
+                requirements={"budget_inr": 100_000, "criteria": [{"name": "GPU", "target": "RTX 4050"}]})
+
+
+def test_critic_checks_the_budget_itself_and_keeps_only_listed_products(monkeypatch):
+    def ask_llm(schema, system, human):
+        assert "Product 2: HP Victus\nCheapest offer: ₹1,04,000" not in human  # rupees, not Indian grouping
+        assert "Product 2: HP Victus\nCheapest offer: ₹104,000 on vijaysales" in human and "Criterion GPU: RTX 4050" in human
+        return agents.FoundIssues(issues=[agents.FoundIssue(product=1, severity="medium", issue="GPU: RTX 3050"),
+                                          agents.FoundIssue(product=3, severity="high", issue="not listed")])
+
+    monkeypatch.setattr(agents, "ask_llm", ask_llm)
+    assert [(i.product, i.severity) for i in agents.critic(agents.CriticArgs(), team_call()).issues] == [
+        ("HP Victus", "high"), ("Acer Nitro V", "medium")]
+
+
+def test_decision_must_pick_from_the_shortlist(monkeypatch):
+    pick = agents.FoundChoice(product=3, why="?")
+    monkeypatch.setattr(agents, "ask_llm", lambda schema, system, human: agents.FoundDecision(
+        pick=pick, runners_up=[], caveats=[]))
+    with pytest.raises(ValueError, match="not on the shortlist"):
+        agents.decision(agents.DecisionArgs(), team_call())
+    pick = agents.FoundChoice(product=2, why="Product 2 has a faster GPU than Product 1; Product 7 doesn't exist")
+    result = agents.decision(agents.DecisionArgs(), team_call())
+    assert (result.pick.name, result.pick.price_inr, result.pick.store) == ("HP Victus", 104_000, "vijaysales")
+    assert result.pick.why == "HP Victus has a faster GPU than Acer Nitro V; Product 7 doesn't exist"

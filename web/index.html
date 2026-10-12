@@ -45,6 +45,12 @@
   pre { margin: 6px 0 0; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; font-size: 12px; }
   .criteria { margin: 6px 0 12px; padding-left: 22px; }
   .criteria li { padding: 3px 0; }
+  .report h3 { font-size: 15px; margin: 14px 0 4px; }
+  .report h3:first-child { margin-top: 0; }
+  .report p { margin: 4px 0; }
+  .report ul { margin: 4px 0; padding-left: 22px; }
+  .sev { font-size: 12px; font-weight: 700; text-transform: uppercase; }
+  .sev.high { color: var(--bad); }
   a { color: var(--accent); }
   [hidden] { display: none !important; }
 </style>
@@ -52,12 +58,12 @@
 <body>
 <main>
   <h1>Multi-Agent Task Orchestrator</h1>
-  <p class="muted">Name a product to hunt for. The orchestrator searches Indian stores, ranks the offers, and emails you the best ones. Review the plan before it runs, and approve the email before it goes out.</p>
+  <p class="muted">Say what you want to buy. A research team of agents searches Indian stores, checks specs and reviews against criteria from buying guides, critiques the shortlist, and recommends one. Review the plan before it runs, and approve the email before it goes out.</p>
 
   <form id="goal-form" novalidate>
     <label for="goal">Goal</label>
     <textarea id="goal" name="goal" maxlength="2000" required aria-describedby="goal-help goal-error"
-      placeholder="e.g. Find the cheapest Sony WH-1000XM5 in India and email me the best 3 offers."></textarea>
+      placeholder="e.g. I need a laptop for programming + gaming under ₹1 lakh."></textarea>
     <div id="goal-help" class="muted">10–2000 characters.</div>
     <p id="goal-error" class="error" role="alert"></p>
     <button id="submit" type="submit">Submit goal</button>
@@ -91,11 +97,16 @@
       </div>
     </section>
 
+    <section id="report-section" hidden aria-labelledby="report-heading">
+      <h2 id="report-heading">Recommendation</h2>
+      <div id="report" class="panel report"></div>
+    </section>
+
     <section id="approval-section" hidden aria-labelledby="approval-heading">
       <h2 id="approval-heading">Approve step</h2>
       <div class="panel">
         <p>This step needs your approval before it runs: <strong id="approval-step"></strong></p>
-        <pre id="approval-payload"></pre>
+        <details><summary>What it will use</summary><pre id="approval-payload"></pre></details>
         <div class="actions">
           <button id="approve-step" type="button">Approve and run</button>
           <button id="reject-step" type="button" class="secondary">Reject</button>
@@ -149,6 +160,7 @@ function watch(id) {
   currentRun = null;
   $("events").replaceChildren();
   $("plan-section").hidden = true;
+  $("report-section").hidden = true;
   $("approval-section").hidden = true;
   $("run").hidden = false;
   poll();
@@ -168,6 +180,7 @@ async function poll() {
     $("conn").hidden = true;
     renderRun(run);
     renderPlan(plan, run);
+    renderReport(plan?.steps.find(s => s.tool === "agent.decision")?.result);
     renderApproval(plan, run);
     events.forEach(renderEvent);
     if (FINAL.has(run.status)) return;
@@ -254,6 +267,46 @@ function renderRequirements(req) {
     list.append(li);
   }
   box.append(list);
+}
+
+const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text ?? "", className: className ?? "" });
+const rupees = (n) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+
+function offerLine(choice) {
+  const p = el("p");
+  const link = el("a", `${rupees(choice.price_inr)} on ${choice.store}`);
+  if (/^https?:\/\//.test(choice.url)) { link.href = choice.url; link.target = "_blank"; link.rel = "noopener"; }  // never a javascript: link
+  p.append(link);
+  return p;
+}
+
+// The decision agent's report: the pick and why, runners-up, caveats, and the critic's issues.
+function renderReport(decision) {
+  $("report-section").hidden = !decision;
+  if (!decision) return;
+  const box = $("report");
+  box.replaceChildren(el("h3", decision.pick.name), offerLine(decision.pick), el("p", decision.pick.why));
+  if (decision.runners_up.length) {
+    box.append(el("h3", "Runners-up"));
+    for (const choice of decision.runners_up) box.append(el("p", choice.name, "muted"), offerLine(choice), el("p", choice.why));
+  }
+  if (decision.caveats.length) {
+    const list = el("ul");
+    decision.caveats.forEach(c => list.append(el("li", c)));
+    box.append(el("h3", "Before you buy"), list);
+  }
+  if (decision.issues.length) {
+    box.append(el("h3", "Problems the critic found"));
+    for (const product of new Set(decision.issues.map(i => i.product))) {
+      const list = el("ul");
+      for (const issue of decision.issues.filter(i => i.product === product)) {
+        const li = el("li");
+        li.append(el("span", issue.severity, `sev ${issue.severity}`), document.createTextNode(` ${issue.issue}`));
+        list.append(li);
+      }
+      box.append(el("p", product, "muted"), list);
+    }
+  }
 }
 
 function renderApproval(plan, run) {
