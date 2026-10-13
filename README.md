@@ -21,12 +21,21 @@ Local and free only: Postgres, SearXNG for web search, and an LLM through Ollama
 
 A run takes 15–25 minutes on a local 9b model: the agents read about 30 pages and make about 25 LLM calls.
 
+## Layout
+
+| Folder | Holds |
+|---|---|
+| `backend/` | The Python project: `app/` (API, worker, agents, tools), `prompts/` (the LLM prompts), `migrations/` (Alembic), `tests/`, `alembic.ini` and `pyproject.toml`. Python commands run from here. |
+| `frontend/` | `index.html`, the whole page. The API serves it at `/`. |
+| `infra/` | Config for the compose services (`searxng/settings.yml`). |
+| root | `compose.yaml` (Postgres, Mailpit, SearXNG), `.env` / `.env.example`, this README. |
+
 ## How it works
 
-- **Tools** (the agents) are defined once, in `app/tools.py`: name, description, argument and result models, the function that runs, `requires_approval`, and `input_from` (the tools whose results it reads; the worker passes it the results of every completed step upstream of it). The LLM agents live in `app/agents.py`, with their prompts in `prompts/`. The worker copies the tools into the `tool_registry` table at startup; that table's `active` column switches a tool on or off without a deploy.
-- **Stores** (`app/stores.py`): each store's own search page. Plain HTTP first; headless Chromium (Playwright) for stores that render results with JavaScript (Vijay Sales) or when HTTP is blocked. A store that fails is listed in `failed` and doesn't stop the others. Croma blocks headless Chromium too, so it's left out.
-- **The web** (`app/web.py`): search goes through a local SearXNG (`compose.yaml`), which spreads queries over several engines; scraping one engine directly gets blocked within a few queries. Pages are read as visible text, cut to the parts around what the agent is looking for. Only public addresses are fetched, redirects and the browser's requests included, since URLs come from search results.
-- **Planning** (`app/graph.py`): the requirement agent runs first, then the worker sends `prompts/planner_pre.md` (with the active tools) + the goal + `prompts/planner_post.md` to `LLM_MODEL` via LangChain structured output, then validates the plan: known tools, arguments match, `depends_on` only names earlier steps, a tool with `input_from` depends on a step of that tool, and an approval tool only as the final step. An unsupported goal comes back as an empty plan whose summary says why.
+- **Tools** (the agents) are defined once, in `backend/app/tools.py`: name, description, argument and result models, the function that runs, `requires_approval`, and `input_from` (the tools whose results it reads; the worker passes it the results of every completed step upstream of it). The LLM agents live in `backend/app/agents.py`, with their prompts in `backend/prompts/`. The worker copies the tools into the `tool_registry` table at startup; that table's `active` column switches a tool on or off without a deploy.
+- **Stores** (`backend/app/stores.py`): each store's own search page. Plain HTTP first; headless Chromium (Playwright) for stores that render results with JavaScript (Vijay Sales) or when HTTP is blocked. A store that fails is listed in `failed` and doesn't stop the others. Croma blocks headless Chromium too, so it's left out.
+- **The web** (`backend/app/web.py`): search goes through a local SearXNG (`compose.yaml`), which spreads queries over several engines; scraping one engine directly gets blocked within a few queries. Pages are read as visible text, cut to the parts around what the agent is looking for. Only public addresses are fetched, redirects and the browser's requests included, since URLs come from search results.
+- **Planning** (`backend/app/graph.py`): the requirement agent runs first, then the worker sends `backend/prompts/planner_pre.md` (with the active tools) + the goal + `backend/prompts/planner_post.md` to `LLM_MODEL` via LangChain structured output, then validates the plan: known tools, arguments match, `depends_on` only names earlier steps, a tool with `input_from` depends on a step of that tool, and an approval tool only as the final step. An unsupported goal comes back as an empty plan whose summary says why.
 - **The flow is one LangGraph** with Postgres checkpoints: `planner` → `plan_review` (pause) → `dispatch`, one step at a time. The run pauses at PLAN_READY for you to confirm, and at AWAITING_APPROVAL before a tool that needs approval. Your decision changes `runs.status`; the worker then resumes the graph.
 - **Tool calls** get the step id as an idempotency key, so a retry after a crash or a lost reply never repeats a side effect. A failing call is retried up to 3 times, then the run is EXECUTION_FAILED.
 - **Leases**: a worker leases a run before driving it and renews the lease while it works, so a step that takes minutes keeps it. If a worker dies, another picks the run up from its last checkpoint once the lease runs out.
@@ -40,10 +49,10 @@ Needs Python 3.12+, [Ollama](https://ollama.com), and Postgres 16+ on `127.0.0.1
 ```bash
 cp .env.example .env            # app, alembic and the worker all read it
 docker compose up -d postgres mailpit searxng
-uv venv && uv pip install --python .venv/bin/python -e '.[test]'
+uv venv && uv pip install --python .venv/bin/python -e 'backend[test]'
 source .venv/bin/activate
 playwright install chromium     # headless browser for stores that need one (~100 MB)
-alembic upgrade head
+cd backend && alembic upgrade head
 ollama pull qwen3.5:9b          # or set LLM_MODEL in .env and pull that model
 ```
 
@@ -53,15 +62,15 @@ ollama pull qwen3.5:9b          # or set LLM_MODEL in .env and pull that model
 copy .env.example .env
 docker compose up -d postgres mailpit searxng   # or use a local Postgres on port 5433
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e '.[test]'
+.\.venv\Scripts\python.exe -m pip install -e 'backend[test]'
 .\.venv\Scripts\python.exe -m playwright install chromium
-.\.venv\Scripts\python.exe -m alembic upgrade head
+cd backend; ..\.venv\Scripts\python.exe -m alembic upgrade head
 ollama pull qwen3.5:9b
 ```
 
 ## Run
 
-Three terminals (on Windows use `.\.venv\Scripts\python.exe -m ...`):
+Three terminals, the last two in `backend/` (on Windows use `..\.venv\Scripts\python.exe -m ...`):
 
 ```bash
 ollama serve                         # skip if the Ollama app is already running
@@ -86,19 +95,19 @@ A decision must carry the run's current `state_version`. A stale version, or a d
 
 ## Data model
 
-- `runs`: the current state of each run. `status` only changes through `app.runs.transition()`, which checks the move against `TRANSITIONS` in `app/schemas.py` and the caller's `expected_version`, then bumps `state_version` and writes an audit event in the same transaction. `plan_version` points at the current plan; `lease_owner` / `lease_until` show which worker holds the run.
+- `runs`: the current state of each run. `status` only changes through `app.runs.transition()`, which checks the move against `TRANSITIONS` in `backend/app/schemas.py` and the caller's `expected_version`, then bumps `state_version` and writes an audit event in the same transaction. `plan_version` points at the current plan; `lease_owner` / `lease_until` show which worker holds the run.
 - `audit_events`: the append-only history, including every decision (`PLAN_CONFIRMED`, `STEP_APPROVED`, ...) and the full plan JSON in `PLAN_SAVED`. A database trigger refuses UPDATE, DELETE and TRUNCATE.
 - `plans`: one row per (run, version), with the summary, the model that wrote it, and the requirements and criteria. `steps`: each plan's steps (`step_key`, `depends_on`, tool, arguments) and their execution state (status, result, error, attempts).
-- `tool_registry`: the tools from `app/tools.py`, plus the `active` switch.
+- `tool_registry`: the tools from `backend/app/tools.py`, plus the `active` switch.
 - `notifications`: each email `notify.email` sent, unique per step; `sent_at` is set once the SMTP server accepted it.
 - LangGraph's checkpoint tables record where each run's graph paused; the worker creates them at startup.
 
-Schema changes go through a new Alembic migration in `migrations/versions/`. To browse the data (TablePlus, psql, ...): host `127.0.0.1`, port **5433**, user `orchestrator`, password `local-dev-only`, database `orchestrator`.
+Schema changes go through a new Alembic migration in `backend/migrations/versions/`. To browse the data (TablePlus, psql, ...): host `127.0.0.1`, port **5433**, user `orchestrator`, password `local-dev-only`, database `orchestrator`.
 
 ## Test
 
-Needs Postgres running. Tests drop and rebuild their own `orchestrator_test` database from the migrations; the dev database is never touched. The LLM, the web, the stores and SMTP are faked, so neither Ollama, SearXNG nor the network is needed: the stores answer with real search pages saved in `tests/fixtures/`. When a store changes its markup and its parser breaks, save a fresh page there and fix the parser in `app/stores.py`.
+Needs Postgres running. Tests drop and rebuild their own `orchestrator_test` database from the migrations; the dev database is never touched. The LLM, the web, the stores and SMTP are faked, so neither Ollama, SearXNG nor the network is needed: the stores answer with real search pages saved in `backend/tests/fixtures/`. When a store changes its markup and its parser breaks, save a fresh page there and fix the parser in `backend/app/stores.py`.
 
 ```bash
-pytest
+cd backend && pytest
 ```

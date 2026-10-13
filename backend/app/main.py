@@ -16,7 +16,7 @@ from app.db import AuditEvent, Plan, Run, SessionLocal, Step, engine
 from app.runs import create_run, transition
 from app.schemas import DecisionIn, EventOut, PlanOut, RunCreate, RunOut, RunStatus
 
-WEB_DIR = Path(__file__).resolve().parent.parent / "web"
+WEB_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 app = FastAPI(title="Multi-Agent Task Orchestrator", version="0.1.0")
 
