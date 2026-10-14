@@ -57,4 +57,47 @@ def email_allowed(goal: str) -> bool:
 
 
 def constrain_requirements(goal: str, requirements: Requirements) -> Requirements:
-    return requirements.model_copy(update={"budget_inr": explicit_budget(goal), "email_allowed": email_allowed(goal)})
+    models = requested_models(goal, requirements.category)
+    if not models:
+        normalize = lambda text: re.sub(r"\W+", " ", text.casefold()).strip()
+        models = [m for m in requirements.requested_models if normalize(m) and normalize(m) in normalize(goal)
+                  and normalize(m) != normalize(requirements.category)]
+    return requirements.model_copy(update={"budget_inr": explicit_budget(goal), "email_allowed": email_allowed(goal),
+                                           "requested_models": models,
+                                           "must_haves": list(dict.fromkeys(requirements.must_haves + models))})
+
+
+def requested_models(goal: str, category: str) -> list[str]:
+    """Preserve named products preceding the product category, including spaced model numbers.
+
+    General requests without a model number stay general. The model remains visible even
+    if the requirement LLM omitted it. No brand or product-category dictionary is needed.
+    """
+    words = re.findall(r"[a-z]+", category.lower())
+    if not words:
+        return []
+    category_pattern = r"\s+".join(re.escape(w.rstrip("s")) + r"s?" for w in words)
+    match = re.search(rf"\b{category_pattern}\b", goal, re.I)
+    if not match:
+        # The model may label 'headphones' as 'over-ear headphones'. Its last category
+        # noun still anchors the original request without losing the named product.
+        match = re.search(rf"\b{re.escape(words[-1].rstrip('s'))}s?\b", goal, re.I)
+    if not match:
+        return []
+    head = goal[:match.start()].strip()
+    head = re.sub(r"^.*?\b(?:compare|find|buy|recommend|looking\s+for|want|need)\b\s*(?:me\s+)?(?:a\s+|an\s+|new\s+)?", "", head, flags=re.I)
+    # Preserve proper product names without numbers too (Apple AirPods Pro).
+    named = bool(re.search(r"\d", head)) or len(re.findall(r"\b[A-Z][A-Za-z]+\b", head)) >= 2
+    if not named or re.match(r"\d", head) or len(head.split()) > 10:
+        return []
+    models = [part.strip(" ,:;\"'") for part in re.split(r"\s+(?:vs\.?|versus|or|and)\s+", head, flags=re.I)]
+    return [m for m in models if m]
+
+
+def model_matches(name: str, model: str) -> bool:
+    # WH-1000XM5 = WH1000XM5, Jolt 4 = JOLT4, 750 W = 750W.
+    def tokens(text):
+        return re.findall(r"[a-z]+|\d+", text.lower())
+    wanted, actual = tokens(model), tokens(name)
+    remaining = iter(actual)
+    return all(any(word == token for word in remaining) for token in wanted)

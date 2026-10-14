@@ -140,9 +140,13 @@ def popularity(offer: Offer) -> float:
 
 
 def research(args: ResearchArgs, call: Call) -> ResearchResult:
-    found = search_stores(SearchArgs(product=args.query, stores=args.stores), call)
+    from app.constraints import model_matches
+    models = (call.requirements or {}).get("requested_models", [])
+    query = " or ".join(models) if models else args.query
+    found = search_stores(SearchArgs(product=query, stores=args.stores), call)
     budget = (call.requirements or {}).get("budget_inr")
-    affordable = [o for o in without_accessories(found.offers) if budget is None or o.price_inr <= budget]
+    matching = [o for o in found.offers if not models or any(model_matches(o.name, m) for m in models)]
+    affordable = [o for o in without_accessories(matching) if budget is None or o.price_inr <= budget]
     candidates, seen = [], set()
     for offer in sorted(affordable, key=popularity, reverse=True):
         # The same listing twice, or variants of one listing (they share its rating and count), count once.
@@ -152,8 +156,10 @@ def research(args: ResearchArgs, call: Call) -> ResearchResult:
         seen |= keys
     candidates = candidates[:CANDIDATES]
     if not candidates:
-        raise RuntimeError(f"None of the {len(found.offers)} products found is within the budget of ₹{budget:,.0f}")
-    return ResearchResult(query=args.query, stores=list(dict.fromkeys(args.stores)), budget_inr=budget,
+        cap = f" within the budget of ₹{budget:,.0f}" if budget is not None else ""
+        identity = f" matching the requested model ({', '.join(models)})" if models else ""
+        raise RuntimeError(f"None of the {len(found.offers)} products found{identity} is available{cap}")
+    return ResearchResult(query=query, stores=list(dict.fromkeys(args.stores)), budget_inr=budget,
                           candidates=candidates, failed=found.failed, dropped=len(found.offers) - len(candidates))
 
 

@@ -65,6 +65,7 @@ class Needs(BaseModel):
     budget_inr: float | None
     uses: list[str]
     must_haves: list[str]
+    requested_models: list[str] = Field(default_factory=list)
 
 
 class Criterion(BaseModel):
