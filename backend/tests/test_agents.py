@@ -293,7 +293,7 @@ def test_critic_checks_the_budget_itself_and_keeps_only_listed_products(monkeypa
 
     monkeypatch.setattr(agents, "ask_llm", ask_llm)
     assert [(i.product, i.severity) for i in agents.critic(agents.CriticArgs(), team_call()).issues] == [
-        ("HP Victus", "high"), ("Acer Nitro V", "medium")]
+        ("HP Victus", "high"), ("Acer Nitro V", "medium"), ("HP Victus", "medium")]
 
 
 def test_decision_must_pick_from_the_shortlist(monkeypatch):
@@ -305,4 +305,5 @@ def test_decision_must_pick_from_the_shortlist(monkeypatch):
     pick = agents.FoundChoice(product=2, why="Product 2 has a faster GPU than Product 1; Product 7 doesn't exist")
     result = agents.decision(agents.DecisionArgs(), team_call())
     assert (result.pick.name, result.pick.price_inr, result.pick.store) == ("HP Victus", 104_000, "vijaysales")
-    assert result.pick.why == "HP Victus has a faster GPU than Acer Nitro V; Product 7 doesn't exist"
+    assert "faster GPU" not in result.pick.why
+    assert "GPU: unknown" in result.caveats[0]

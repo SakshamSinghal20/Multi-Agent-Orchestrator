@@ -381,17 +381,67 @@ class CriticResult(BaseModel):
     issues: list[Issue]
 
 
+def quantity(text: str) -> tuple[float, str] | None:
+    matches = re.findall(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(watts?|w|hours?|hrs?|h|gb|tb|kg|grams?|g|mah|hz)\b", text, re.I)
+    if len(matches) != 1:
+        return None  # compound values/model numbers need evidence, not guessed arithmetic
+    value, unit = matches[0]
+    unit = unit.lower()
+    unit = {"watt": "w", "watts": "w", "hour": "h", "hours": "h", "hr": "h", "hrs": "h",
+            "gram": "g", "grams": "g"}.get(unit, unit)
+    return float(value), unit
+
+
+def criterion_checks(call: "Call") -> tuple[list[Issue], dict[str, set[str]]]:
+    """One arithmetic/unknown verdict reused by critic and decision for each candidate."""
+    specs = {p["name"]: {s["criterion"].casefold(): s["value"] for s in p["specs"]}
+             for p in call.input.get("agent.specs", {}).get("products", [])}
+    issues, checked = [], {}
+    for product in shortlist(call):
+        name = product["name"]
+        checked[name] = set()
+        for c in (call.requirements or {}).get("criteria", []):
+            value = specs.get(name, {}).get(c["name"].casefold(), "unknown")
+            target = c.get("target", "")
+            actual, wanted = quantity(value), quantity(target)
+            if value.strip().casefold() == "unknown":
+                issues.append(Issue(product=name, severity="medium", issue=f"{c['name']}: unknown; verify before buying"))
+            elif actual and wanted and actual[1] == wanted[1]:
+                upper = bool(re.search(r"at most|maximum|no more than|under|below|up to", target, re.I))
+                failed = actual[0] > wanted[0] if upper else actual[0] < wanted[0]
+                if failed:
+                    advisory = c.get("advisory", False)
+                    issues.append(Issue(product=name, severity="low" if advisory else "high",
+                                        issue=f"{c['name']}: {value}, {'above' if upper else 'below'} the "
+                                              f"{'guide advice' if advisory else 'required target'} {target}"))
+                checked[name].add(actual[1])
+            else:
+                continue
+            checked[name].update(re.findall(r"[a-z]{3,}", c["name"].lower()))
+    return issues, checked
+
+
 def critic(args: CriticArgs, call: "Call") -> CriticResult:
     products = shortlist(call)
     budget = (call.requirements or {}).get("budget_inr")
-    # The one fixed check: the shopper's own budget. Everything else is judged against the fetched criteria.
+    # Fixed budget and criterion checks precede qualitative review concerns.
     issues = [Issue(product=product["name"], severity="high",
                     issue=f"Its cheapest offer, ₹{offer['price_inr']:,.0f}, is over the budget of ₹{budget:,.0f}")
               for product, offer in zip(products, offers(call)) if budget and offer["price_inr"] > budget]
+    verified, checked = criterion_checks(call)
+    issues += verified
     found = ask_llm(FoundIssues, prompt("critic"),
                     f"Shopper's requirements:\n{requirements_text(call)}\n\n{dossier(call)}").issues
-    issues += [Issue(product=products[i.product - 1]["name"], severity=i.severity, issue=by_name(i.issue, products))
-               for i in found if 1 <= i.product <= len(products)]
+    for i in found:
+        if not 1 <= i.product <= len(products):
+            continue
+        name = products[i.product - 1]["name"]
+        words = set(re.findall(r"[a-z]+", i.issue.lower()))
+        units = {quantity(i.issue)[1]} if quantity(i.issue) else {
+            quantity(m[0])[1] for m in re.finditer(r"\d+\s*(?:w|watts?|h|hours?|gb|tb|kg|mah|hz)\b", i.issue, re.I)}
+        if (words | units) & checked[name]:
+            continue  # the same known/unknown or numeric property already has a fixed verdict
+        issues.append(Issue(product=name, severity=i.severity, issue=by_name(i.issue, products)))
     return CriticResult(issues=list({(i.product, i.issue): i for i in issues}.values()))  # once each
 
 
@@ -430,6 +480,8 @@ class DecisionResult(BaseModel):
 def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
     products, best = shortlist(call), offers(call)
     issues = [Issue.model_validate(i) for i in call.input.get("agent.critic", {}).get("issues", [])]
+    verified, _ = criterion_checks(call)
+    issues = list({(i.product, i.issue): i for i in issues + verified}.values())
     numbers = {product["name"]: number for number, product in enumerate(products, 1)}
     found = ask_llm(FoundDecision, prompt("decision"),
                     f"Shopper's requirements:\n{requirements_text(call)}\n\n{dossier(call)}\n\nThe critic's issues:\n"
@@ -437,12 +489,26 @@ def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
     if not 1 <= found.pick.product <= len(products):
         # The retry loop asks again; a pick that isn't on the shortlist is never reported.
         raise ValueError(f"The pick, product {found.pick.product}, is not on the shortlist of {len(products)}")
+    failed = {i.product for i in verified if i.severity == "high"}
+    eligible = [n for n, p in enumerate(products, 1) if p["name"] not in failed]
+    if not eligible:
+        raise ValueError("No candidate meets the verified numeric shopper requirements; no recommendation can be made")
+    if found.pick.product not in eligible:
+        found.pick = FoundChoice(product=min(eligible, key=lambda n: best[n - 1]["price_inr"]), why="")
 
     def choice(c: FoundChoice) -> Choice:
         offer = best[c.product - 1]
+        name = products[c.product - 1]["name"]
+        facts = next((p["specs"] for p in call.input.get("agent.specs", {}).get("products", []) if p["name"] == name), [])
+        known = [f"{s['criterion']}: {s['value']}" for s in facts if s["value"].strip().lower() != "unknown"]
+        concerns = [i for i in issues if i.product == name]
+        reason = "Provisional choice; unresolved concerns remain." if concerns else "Option based on the available product evidence."
+        if known:
+            reason += " " + "; ".join(known[:4]) + "."
         return Choice(name=products[c.product - 1]["name"], price_inr=offer["price_inr"], store=offer["store"],
-                      url=offer["url"], why=by_name(c.why, products))
+                      url=offer["url"], why=reason)
 
-    runners_up = [c for c in found.runners_up if 1 <= c.product <= len(products) and c.product != found.pick.product]
+    runners_up = [c for c in found.runners_up if c.product in eligible and c.product != found.pick.product]
     return DecisionResult(pick=choice(found.pick), runners_up=[choice(c) for c in runners_up[:2]],
-                          caveats=[by_name(c, products) for c in found.caveats[:5]], issues=issues)
+                          caveats=list(dict.fromkeys(i.issue for i in issues if i.product == products[found.pick.product - 1]["name"])),
+                          issues=issues)

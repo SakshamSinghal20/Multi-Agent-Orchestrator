@@ -170,7 +170,7 @@ def test_complete_run_pauses_twice_and_sends_once(db):
     assert emails(db, run_id) == 1 and len(FakeSMTP.sent) == 1
     assert FakeSMTP.sent[0]["Subject"] == "Sony WH-1000XM5: the pick"
     body = FakeSMTP.sent[0].get_content()
-    assert decision["pick"]["url"] in body and "Why: Best rated for the money" in body and "[medium] No reviews found" in body
+    assert decision["pick"]["url"] in body and f"Why: {decision['pick']['why']}" in body and "[medium] No reviews found" in body
     assert db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id)
                       .order_by(AuditEvent.sequence)).scalars().all() == [
         "RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED", "PLAN_CONFIRMED", *["STEP_COMPLETED"] * 6,
