@@ -8,3 +8,4 @@ __pycache__/
 *.egg-info/
 .gstack/
 .playwright-mcp/
+frontend/node_modules/

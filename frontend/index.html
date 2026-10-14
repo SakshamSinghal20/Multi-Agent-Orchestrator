@@ -630,11 +630,13 @@ const CHIP = { done: "Done", failed: "Failed", waiting: "Needs approval", runnin
 function renderPlan(plan, run) {
   $("plan-section").hidden = !plan;
   if (!plan) return;
-  const key = `${plan.id}:${plan.version}`;
-  if (key !== planKey) {  // build once per plan version; later polls only update each step's state
+  // Status/result writes bump version. Reuse cards while the plan's structure is unchanged
+  // so polling preserves expanded details, focus and scroll inside results.
+  const key = JSON.stringify([plan.id, plan.steps.map(s => [s.step_key, s.tool])]);
+  $("plan-summary").textContent = plan.summary;
+  if (key !== planKey) {
     planKey = key;
     renderRequirements(plan.requirements);
-    $("plan-summary").textContent = plan.summary;
     $("plan-steps").replaceChildren(...plan.steps.map((step, i) => {
       const card = el("li", "", "step glass");
       card.dataset.key = step.step_key;
@@ -657,6 +659,7 @@ function renderPlan(plan, run) {
     const card = $("plan-steps").querySelector(`[data-key="${CSS.escape(step.step_key)}"]`);
     const state = stepState(step, running);
     card.dataset.state = state;
+    card.querySelector("strong").textContent = step.summary;
     card.querySelector(".chip").textContent = CHIP[state];
     card.querySelector(".err").textContent = step.error ?? "";
     const json = JSON.stringify({ arguments: step.arguments, result: step.result, error: step.error }, null, 2);
