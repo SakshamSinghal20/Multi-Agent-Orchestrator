@@ -304,6 +304,6 @@ def test_decision_must_pick_from_the_shortlist(monkeypatch):
         agents.decision(agents.DecisionArgs(), team_call())
     pick = agents.FoundChoice(product=2, why="Product 2 has a faster GPU than Product 1; Product 7 doesn't exist")
     result = agents.decision(agents.DecisionArgs(), team_call())
-    assert (result.pick.name, result.pick.price_inr, result.pick.store) == ("HP Victus", 104_000, "vijaysales")
+    assert (result.pick.name, result.pick.price_inr, result.pick.store) == ("Acer Nitro V", 72_000, "amazon")
     assert "faster GPU" not in result.pick.why
     assert "GPU: unknown" in result.caveats[0]

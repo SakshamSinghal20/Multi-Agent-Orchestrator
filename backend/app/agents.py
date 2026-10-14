@@ -315,6 +315,17 @@ def offers(call: "Call") -> list[dict]:
     return [cheapest.get(product["name"], product) for product in shortlist(call)]
 
 
+def commercial_claim(text: str) -> bool:
+    return bool(re.search(r"₹|\b(?:inr|rupees?|rs\.?|price|costs?|budget|afford\w*|ratings?|rated)\b", text, re.I))
+
+
+def budget_issues(call: "Call") -> list["Issue"]:
+    budget = (call.requirements or {}).get("budget_inr")
+    return [Issue(product=p["name"], severity="high",
+                  issue=f"Its cheapest offer, ₹{o['price_inr']:,.0f}, is over the budget of ₹{budget:,.0f}")
+            for p, o in zip(shortlist(call), offers(call)) if budget is not None and o["price_inr"] > budget]
+
+
 def requirements_text(call: "Call") -> str:
     req = call.requirements or {}
     lines = [f"Looking for: {req.get('category') or 'unknown'}",
@@ -334,7 +345,7 @@ def dossier(call: "Call") -> str:
         name = product["name"]
         lines = [f"Product {number}: {name}", f"Cheapest offer: ₹{offer['price_inr']:,.0f} on {offer['store']}",
                  f"Store rating: {product.get('rating') or 'none'} from {product.get('rating_count') or 0} ratings"]
-        lines += [f"{s['criterion']}: {s['value']}" for s in specs.get(name, [])]
+        lines += [f"{s['criterion']}: {s['value']}" for s in specs.get(name, []) if not commercial_claim(s['criterion'])]
         review = reviews.get(name, {})
         lines += [f"Pro: {p['point']}" for p in review.get("pros", [])] + [f"Con: {p['point']}" for p in review.get("cons", [])]
         if name in reviews and not review.get("pros") and not review.get("cons"):
@@ -401,6 +412,8 @@ def criterion_checks(call: "Call") -> tuple[list[Issue], dict[str, set[str]]]:
         name = product["name"]
         checked[name] = set()
         for c in (call.requirements or {}).get("criteria", []):
+            if commercial_claim(c["name"]):
+                continue  # current offers and store ratings are the authoritative commercial facts
             value = specs.get(name, {}).get(c["name"].casefold(), "unknown")
             target = c.get("target", "")
             actual, wanted = quantity(value), quantity(target)
@@ -425,15 +438,13 @@ def critic(args: CriticArgs, call: "Call") -> CriticResult:
     products = shortlist(call)
     budget = (call.requirements or {}).get("budget_inr")
     # Fixed budget and criterion checks precede qualitative review concerns.
-    issues = [Issue(product=product["name"], severity="high",
-                    issue=f"Its cheapest offer, ₹{offer['price_inr']:,.0f}, is over the budget of ₹{budget:,.0f}")
-              for product, offer in zip(products, offers(call)) if budget and offer["price_inr"] > budget]
+    issues = budget_issues(call)
     verified, checked = criterion_checks(call)
     issues += verified
     found = ask_llm(FoundIssues, prompt("critic"),
                     f"Shopper's requirements:\n{requirements_text(call)}\n\n{dossier(call)}").issues
     for i in found:
-        if not 1 <= i.product <= len(products):
+        if not 1 <= i.product <= len(products) or commercial_claim(i.issue):
             continue
         name = products[i.product - 1]["name"]
         words = set(re.findall(r"[a-z]+", i.issue.lower()))
@@ -479,7 +490,8 @@ class DecisionResult(BaseModel):
 
 def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
     products, best = shortlist(call), offers(call)
-    issues = [Issue.model_validate(i) for i in call.input.get("agent.critic", {}).get("issues", [])]
+    issues = [Issue.model_validate(i) for i in call.input.get("agent.critic", {}).get("issues", []) if not commercial_claim(i["issue"])]
+    issues += budget_issues(call)
     verified, _ = criterion_checks(call)
     issues = list({(i.product, i.issue): i for i in issues + verified}.values())
     numbers = {product["name"]: number for number, product in enumerate(products, 1)}
@@ -490,9 +502,11 @@ def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
         # The retry loop asks again; a pick that isn't on the shortlist is never reported.
         raise ValueError(f"The pick, product {found.pick.product}, is not on the shortlist of {len(products)}")
     failed = {i.product for i in verified if i.severity == "high"}
-    eligible = [n for n, p in enumerate(products, 1) if p["name"] not in failed]
+    budget = (call.requirements or {}).get("budget_inr")
+    eligible = [n for n, p in enumerate(products, 1) if p["name"] not in failed
+                and (budget is None or best[n - 1]["price_inr"] <= budget)]
     if not eligible:
-        raise ValueError("No candidate meets the verified numeric shopper requirements; no recommendation can be made")
+        raise ValueError("No candidate meets the verified numeric shopper requirements and budget; no recommendation can be made")
     if found.pick.product not in eligible:
         found.pick = FoundChoice(product=min(eligible, key=lambda n: best[n - 1]["price_inr"]), why="")
 
@@ -500,11 +514,19 @@ def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
         offer = best[c.product - 1]
         name = products[c.product - 1]["name"]
         facts = next((p["specs"] for p in call.input.get("agent.specs", {}).get("products", []) if p["name"] == name), [])
-        known = [f"{s['criterion']}: {s['value']}" for s in facts if s["value"].strip().lower() != "unknown"]
+        known = [f"{s['criterion']}: {s['value']}" for s in facts
+                 if s["value"].strip().lower() != "unknown" and not commercial_claim(s['criterion'])]
         concerns = [i for i in issues if i.product == name]
         reason = "Provisional choice; unresolved concerns remain." if concerns else "Option based on the available product evidence."
         if known:
             reason += " " + "; ".join(known[:4]) + "."
+        reason += f" Listed offer: ₹{offer['price_inr']:,.0f} on {offer['store']}."
+        if budget is not None:
+            reason += f" Within your ₹{budget:,.0f} budget."
+        product = products[c.product - 1]
+        rating, count = product.get("rating"), product.get("rating_count")
+        reason += (f" Store rating: {rating:g}/5" + (f" from {count:,} ratings." if count else "; rating count unavailable.")
+                   if rating is not None else " No verified store rating.")
         return Choice(name=products[c.product - 1]["name"], price_inr=offer["price_inr"], store=offer["store"],
                       url=offer["url"], why=reason)
 
