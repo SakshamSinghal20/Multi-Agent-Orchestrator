@@ -37,17 +37,15 @@ def test_visible_text_drops_scripts_and_chrome():
 @pytest.fixture
 def fake_team(monkeypatch):
     """The LLM answers by schema; the web has one readable guide and one page too short to use."""
-    criteria = [Criterion(name="RAM", why="IDEs and games both need it", target="16 GB", source_url=GUIDE),
-                Criterion(name="Made up", why="no guide says this", target="?", source_url="https://invented.example")]
-
     def ask_llm(schema, system, human):
-        return LAPTOP if schema is Needs else agents.Criteria(criteria=criteria)
+        return LAPTOP if schema is Needs else agents.GuideChoices(criteria=[
+            agents.GuideChoice(name="RAM", evidence_id=1), agents.GuideChoice(name="Made up", evidence_id=999)])
 
     monkeypatch.setattr(agents, "ask_llm", ask_llm)
     monkeypatch.setattr(web, "search", lambda query, n: [
         {"url": "https://short.example", "title": "Laptop guide", "snippet": ""},
         {"url": GUIDE, "title": "Laptop buying guide", "snippet": ""}])
-    monkeypatch.setattr(web, "page_text", lambda url: "x" * (1000 if url == GUIDE else 100))
+    monkeypatch.setattr(web, "page_text", lambda url: "Choose 16 GB RAM for programming and gaming. " * (25 if url == GUIDE else 1))
 
 
 def test_requirements_keep_only_criteria_that_cite_a_fetched_guide(fake_team):

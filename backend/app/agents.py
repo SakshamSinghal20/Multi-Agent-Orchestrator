@@ -52,6 +52,41 @@ class Criteria(BaseModel):
     criteria: list[Criterion]
 
 
+class GuideChoice(BaseModel):
+    name: str
+    evidence_id: int
+
+
+class GuideChoices(BaseModel):
+    criteria: list[GuideChoice]
+
+
+def guide_evidence(guides: dict[str, str]) -> dict[int, tuple[str, str]]:
+    evidence = {}
+    for url, text in guides.items():
+        for sentence in re.split(r"(?<=[.!?])\s+", text):
+            if len(sentence.strip()) >= 12:
+                evidence[len(evidence) + 1] = (url, sentence.strip())
+    return evidence
+
+
+def selected_criteria(choices: list[GuideChoice], evidence: dict[int, tuple[str, str]], needs: Requirements) -> list[Criterion]:
+    found = []
+    guides = {}
+    for url, text in evidence.values():
+        guides[url] = guides.get(url, "") + " " + text
+    for c in choices:
+        if c.evidence_id not in evidence or re.search(r"\b(?:price|budget|cost|ratings?)\b", c.name, re.I):
+            continue
+        url, quote = evidence[c.evidence_id]
+        terms = re.findall(r"[a-z]{3,}", c.name.lower())
+        if not terms or not any(re.search(rf"\b{re.escape(term)}\b", quote, re.I) for term in terms):
+            continue
+        found.append(Criterion(name=c.name, why="Compare this feature using verified product evidence.",
+                               target=quote, evidence_quote=quote, source_url=url))
+    return list({c.name.casefold(): c for c in grounded_criteria(found, guides, needs)}.values())[:6]
+
+
 def extract_requirements(goal: str) -> Requirements:
     """Reads the request, then fetches buying guides for that kind of product and turns them into criteria.
     If the web is unreachable the team still runs, without criteria, and the operator sees why."""
@@ -62,14 +97,43 @@ def extract_requirements(goal: str) -> Requirements:
         guides = buying_guides(needs)
         if not guides:
             raise RuntimeError("no buying guide could be read")
-        found = ask_llm(Criteria, prompt("criteria"), f"Shopper needs:\n{needs.model_dump_json()}\n\n"
-                        + "\n\n".join(f"Guide {url}:\n{text}" for url, text in guides.items())).criteria
-        # Only criteria that cite one of the guides; anything else the model made up.
-        criteria = [c for c in found if c.source_url in guides]
+        evidence = guide_evidence(guides)
+        found = ask_llm(GuideChoices, prompt("criteria"), f"Shopper needs:\n{needs.model_dump_json()}\n\n"
+                        + "\n".join(f"Evidence {number}: {text}" for number, (_, text) in evidence.items())).criteria
+        # The model selects source IDs; the application copies their text and URL.
+        # It never asks a small model to reconstruct citations or numeric guide targets.
+        criteria = selected_criteria(found, evidence, needs)
         return needs.model_copy(update={"criteria": criteria,
                                        "criteria_error": None if criteria else "the guides gave no usable criteria"})
     except Exception as exc:
         return needs.model_copy(update={"criteria_error": f"{type(exc).__name__}: {exc}"[:300]})
+
+
+def grounded_criteria(found: list[Criterion], guides: dict[str, str], needs: Requirements) -> list[Criterion]:
+    """Accept a guide target only with a verbatim quote containing that target.
+
+    Explicit physical specifications take precedence; other guide advice remains advisory.
+    The quote preserves the model/context instead of attributing an example to another model.
+    """
+    normalize = lambda text: " ".join(text.casefold().split())
+    result = []
+    units = r"(?:w|watts?|gb|tb|mah|hz|kg|hours?|litres?|liters?)"
+    for c in found:
+        quote = normalize(c.evidence_quote)
+        if (c.source_url not in guides or len(quote) < 12 or quote not in normalize(guides[c.source_url])
+                or not c.target.strip() or normalize(c.target) not in quote):
+            continue
+        unit = re.search(rf"\d+(?:\.\d+)?\s*({units})\b", c.target, re.I)
+        explicit = None
+        if unit:
+            for requirement in needs.must_haves:
+                explicit = re.search(rf"\d+(?:\.\d+)?\s*{re.escape(unit[1])}\b", requirement, re.I)
+                if explicit:
+                    break
+        result.append(c.model_copy(update={"target": explicit[0] if explicit else c.evidence_quote,
+                                            "advisory": not bool(explicit),
+                                            "why": "Compare this feature using verified product evidence."}))
+    return result
 
 
 def buying_guides(needs: Needs) -> dict[str, str]:
@@ -234,7 +298,9 @@ def requirements_text(call: "Call") -> str:
              f"Budget: ₹{req['budget_inr']:,.0f}" if req.get("budget_inr") else "Budget: none given",
              f"Uses: {', '.join(req.get('uses') or []) or 'none given'}",
              f"Must have: {', '.join(req.get('must_haves') or []) or 'nothing stated'}"]
-    return "\n".join(lines + [f"Criterion {c['name']}: {c['target']}" for c in req.get("criteria", [])])
+    return "\n".join(lines + [f"Criterion {c['name']}: {c['target']}"
+                             + (" (advisory guide context, not a mandatory minimum)" if c.get("advisory", True) else " (shopper requirement)")
+                             for c in req.get("criteria", [])])
 
 
 def dossier(call: "Call") -> str:

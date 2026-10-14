@@ -75,6 +75,8 @@ class Criterion(BaseModel):
     why: str
     target: str
     source_url: str
+    evidence_quote: str = ""
+    advisory: bool = True  # guide advice cannot replace an explicit shopper requirement
 
 
 class Requirements(Needs):

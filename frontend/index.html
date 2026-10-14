@@ -685,7 +685,8 @@ function renderRequirements(req) {
   req.criteria.forEach((c, i) => {
     const card = el("li", "", "crit glass depth");
     card.style.setProperty("--i", i);
-    card.append(el("strong", c.name), el("p", c.target, "target"), el("p", c.why));
+    card.append(el("strong", c.name), el("p", c.target, "target"),
+                el("p", c.advisory === false ? "Your requirement" : "Guide advice", "muted"), el("p", c.why));
     if (isWeb(c.source_url)) card.append(Object.assign(el("a", "Source"), { href: c.source_url, target: "_blank", rel: "noopener" }));
     tilt(card);
     revealer.observe(card);
