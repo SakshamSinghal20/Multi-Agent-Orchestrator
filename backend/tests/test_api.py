@@ -81,5 +81,5 @@ def test_events_after_sequence_returns_only_newer(db):
 def test_index_page_and_request_id_header():
     response = client.get("/")
     assert response.status_code == 200
-    assert "Submit goal" in response.text
+    assert "Brief the team" in response.text
     assert response.headers["X-Request-ID"].startswith("req_")

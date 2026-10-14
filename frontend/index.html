@@ -4,126 +4,510 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Orchestrator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400..700&family=JetBrains+Mono:wght@400;600&family=Unbounded:wght@200..900&display=swap" rel="stylesheet">
+<!-- Three.js runs on the same origin as the decision API, so every module it loads is pinned by hash (SRI):
+     a changed file on the CDN is refused and the page carries on without the 3D sky. -->
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+}, "integrity": {
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js": "sha384-qOubuRxWZ0I7rXTjcuhcKNHKvPM7q0ztN8/82sJnxnyKS0OXTeB5FsIcysc2T9EY",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/EffectComposer.js": "sha384-L+Ns9skCAqjab7aG8LH5VLknBCoENW7p37sOj39jnITwlWZFabWc29JwzgYf6ygy",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/MaskPass.js": "sha384-SDM80tiGflO8UDV/QzR/mASjcc/+wF7KfRVFNHJUIPcTctwoPI8GoWVTlccZw7V4",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/OutputPass.js": "sha384-pAQ55aG4oXjA92n2goVLMWU14Ik/bNUs29MfxOM6meGyGzTJoFm7WxEU0D0SqsNI",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/Pass.js": "sha384-gSqIFh8vMmp1veyOysIS3KPVUl/A5JPefYvW4b89OeYeW0bwkrjN7qcC1h0XJK/K",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/RenderPass.js": "sha384-JBzMcXwTgF2e9tw3AU4+jg+nVDdl7hTHlT0C5qZVa/1DUUe/KIm4L3e2jorIH28/",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/ShaderPass.js": "sha384-zetU6HhR/vTtgSvnS9DE+GQPZhVT/ZOSLa/1+DSM6rkM9hvBgQWr9bCEosZt93ch",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/postprocessing/UnrealBloomPass.js": "sha384-NLbvCtTvm5zjFCKW1mFWUjcnFLVOn258z3hKOAoYCXJ1DtQO54I+x5LPquFbIig+",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/shaders/CopyShader.js": "sha384-kzVlcj2amFaRNIWZ5zE0PmIN+QTNWWvrgKk31S8N/7w0nf7Qq3xqxHRLbD2UPPSl",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/shaders/LuminosityHighPassShader.js": "sha384-a6qrIDfNt1Ss7Z4VtgMalz9gq8H/Up3lSSf1Agc4HRaDMvNd9eP9k7DckAv5JxQF",
+  "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/shaders/OutputShader.js": "sha384-CdpJL3xlIkjJQAbzgyazSoOx+/oBcwUCsBVSU25SKy8/PEdYEn24U+4mnmx3R4YX"
+} }
+</script>
 <style>
-  :root { --fg: #1a1d21; --muted: #5b6470; --line: #d9dde3; --bg: #fff; --panel: #f6f7f9; --accent: #1f5fbf; --bad: #b3261e; --good: #1e6b3a; }
-  @media (prefers-color-scheme: dark) {
-    :root { --fg: #e8eaed; --muted: #a0a7b1; --line: #3a3f46; --bg: #16181b; --panel: #1e2125; --accent: #7fb0ff; --bad: #ff8a80; --good: #7ed69a; }
+  :root {
+    color-scheme: dark;
+    --night: #070b24; --deep: #0e1438; --glass: rgba(9, 14, 44, .66); --line: rgba(236, 231, 218, .14);
+    --paper: #ece7da; --dim: #9aa0c3; --marigold: #ffb000; --rose: #ff4f79; --glacier: #7fe3ff;
+    --display: "Unbounded", system-ui, sans-serif; --body: "Instrument Sans", system-ui, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+    --gutter: clamp(16px, 6vw, 96px);
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg); background: var(--bg); }
-  main { max-width: 760px; margin: 0 auto; padding: 32px 16px 64px; }
-  h1 { font-size: 22px; margin: 0 0 4px; }
-  h2 { font-size: 16px; margin: 32px 0 8px; }
-  .muted { color: var(--muted); }
-  label { display: block; font-weight: 600; margin: 24px 0 6px; }
-  textarea { width: 100%; min-height: 120px; padding: 10px 12px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
-  textarea[aria-invalid="true"] { border-color: var(--bad); }
-  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-  button { margin-top: 10px; padding: 8px 16px; font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 6px; cursor: pointer; }
-  @media (prefers-color-scheme: dark) { button { color: #0b1b33; } }
-  button:disabled { opacity: .6; cursor: progress; }
-  .error { color: var(--bad); margin: 6px 0 0; min-height: 1.5em; }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
-  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
-  dt { color: var(--muted); }
-  dd { margin: 0; overflow-wrap: anywhere; }
-  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 13px; }
-  .status { font-weight: 700; letter-spacing: .02em; }
-  .status.failed { color: var(--bad); }
-  .status.done { color: var(--good); }
-  .actions { display: flex; flex-wrap: wrap; gap: 10px; }
-  .actions button { margin-top: 12px; }
-  button.secondary { color: var(--fg); background: var(--panel); border: 1px solid var(--line); }
-  .steps { margin: 12px 0 0; padding-left: 22px; }
-  .steps li { padding: 8px 0; }
-  .step-state { color: var(--muted); font-size: 13px; }
-  .decision-error { margin-top: 8px; }
-  ol.events { list-style: none; padding: 0; margin: 0; }
-  ol.events li { border-top: 1px solid var(--line); padding: 8px 0; }
-  ol.events li:first-child { border-top: 0; }
-  details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
-  pre { margin: 6px 0 0; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; font-size: 12px; }
-  .criteria { margin: 6px 0 12px; padding-left: 22px; }
-  .criteria li { padding: 3px 0; }
-  .report h3 { font-size: 15px; margin: 14px 0 4px; }
-  .report h3:first-child { margin-top: 0; }
-  .report p { margin: 4px 0; }
-  .report ul { margin: 4px 0; padding-left: 22px; }
-  .sev { font-size: 12px; font-weight: 700; text-transform: uppercase; }
-  .sev.high { color: var(--bad); }
-  a { color: var(--accent); }
+  html { background: var(--night); }
+  body { margin: 0; background: var(--night); color: var(--paper); font: 17px/1.6 var(--body); overflow-x: hidden; }
+  body.no-webgl { background: radial-gradient(ellipse at 70% 30%, #1b2366 0%, var(--night) 60%) fixed; }
   [hidden] { display: none !important; }
+  a { color: var(--glacier); text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--marigold); outline-offset: 3px; }
+  code, pre { font-family: var(--mono); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* the 3D sky sits under everything; node labels are DOM so they stay crisp */
+  #sky { position: fixed; inset: 0; width: 100%; height: 100%; display: block; z-index: 0; }
+  .no-webgl #sky { display: none; }
+  /* a dark scrim on the reading side, so text stays legible over bright stars */
+  body::before { content: ""; position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background: linear-gradient(90deg, rgba(7, 11, 36, .78) 0%, rgba(7, 11, 36, .5) 40%, rgba(7, 11, 36, 0) 72%); }
+  @media (max-width: 759px) { body::before { background: rgba(7, 11, 36, .6); } }
+  #labels { position: fixed; inset: 0; pointer-events: none; z-index: 1; overflow: hidden; }
+  .node-label { position: absolute; left: 0; top: 0; font: 500 12px/1 var(--body); letter-spacing: .02em; color: var(--paper);
+    white-space: nowrap; opacity: .35; transition: opacity .5s, color .5s; text-shadow: 0 0 12px var(--night); }
+  .node-label[data-state="running"], .node-label[data-state="waiting"], .node-label.focus { opacity: 1; color: var(--marigold); }
+  .node-label[data-state="done"] { opacity: .85; }
+  .node-label[data-state="failed"] { opacity: 1; color: var(--rose); }
+  main { position: relative; z-index: 2; }
+
+  /* buttons */
+  button { font: 600 15px/1 var(--body); border-radius: 999px; padding: 15px 26px; cursor: pointer; border: 0; color: var(--night);
+    background: var(--marigold); transition: transform .35s cubic-bezier(.2, 1.4, .4, 1), box-shadow .3s; }
+  button:hover { box-shadow: 0 0 0 6px rgba(255, 176, 0, .18), 0 10px 40px rgba(255, 176, 0, .35); }
+  button.ghost { background: transparent; color: var(--paper); box-shadow: inset 0 0 0 1px var(--line); }
+  button.ghost:hover { box-shadow: inset 0 0 0 1px var(--rose); color: var(--rose); }
+  button:disabled { opacity: .5; cursor: progress; }
+  .error { color: var(--rose); min-height: 1.6em; margin: 10px 0 0; }
+
+  /* hero */
+  .hero { min-height: 100svh; padding: 18vh var(--gutter) 10vh; display: grid; align-content: center; }
+  .hero h1 { font: 300 clamp(2.4rem, 7.4vw, 6.6rem)/1.02 var(--display); letter-spacing: -.035em; margin: 0; max-width: 11ch; perspective: 600px; }
+  .split .line { display: block; }
+  .split .w { display: inline-block; white-space: nowrap; }
+  .split .ch { display: inline-block; transform-origin: 50% 100%; }
+  .hero h1 .ch { animation: rise 1.2s cubic-bezier(.16, 1, .3, 1) both; animation-delay: calc(var(--i) * 24ms + 150ms); }
+  @keyframes rise { from { opacity: 0; transform: translateY(.7em) rotateX(-85deg); } }
+  .lede { max-width: 52ch; color: var(--dim); font-size: 18px; margin: 28px 0 40px; animation: fade 1.4s .9s both; }
+  @keyframes fade { from { opacity: 0; } }
+  .goal-form { max-width: 620px; animation: fade 1.4s 1.2s both; }
+  .goal-form label { display: block; font-weight: 600; margin-bottom: 10px; }
+  textarea { width: 100%; min-height: 128px; padding: 18px 20px; font: 18px/1.5 var(--body); color: var(--paper); background: var(--glass);
+    backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 22px; resize: vertical;
+    transition: border-color .3s, box-shadow .4s; }
+  textarea::placeholder { color: #6d7299; }
+  textarea:focus { outline: none; border-color: var(--marigold); box-shadow: 0 0 0 1px var(--marigold), 0 0 60px rgba(255, 176, 0, .22); }
+  textarea[aria-invalid="true"] { border-color: var(--rose); }
+  .form-row { display: flex; align-items: center; gap: 18px; margin-top: 16px; flex-wrap: wrap; }
+  .hint { color: var(--dim); font-size: 14px; }
+
+  /* the HUD */
+  .hud { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; align-items: center; gap: 14px;
+    padding: 6px 6px 6px 18px; border-radius: 999px; background: var(--glass); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--line); max-width: calc(100vw - 32px); }
+  .hud .brand { font: 600 13px var(--display); letter-spacing: -.02em; }
+  .hud code { color: var(--dim); font-size: 12px; }
+  .pill { display: inline-flex; align-items: center; gap: 10px; padding: 10px 16px; font: 600 13px/1 var(--mono); color: var(--paper);
+    background: rgba(236, 231, 218, .08); white-space: nowrap; }
+  .pill:hover { box-shadow: inset 0 0 0 1px var(--line); }
+  .pill .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--glacier); box-shadow: 0 0 12px currentColor; }
+  .pill[data-tone="busy"] .dot { background: var(--marigold); animation: beat 1.2s infinite; }
+  .pill[data-tone="you"] .dot { background: var(--marigold); animation: beat .6s infinite; }
+  .pill[data-tone="bad"] .dot { background: var(--rose); }
+  .pill[data-tone="good"] .dot { background: #8dffc4; }
+  @keyframes beat { 50% { transform: scale(1.8); opacity: .5; } }
+  .conn { color: var(--rose); font-size: 13px; padding-right: 10px; animation: beat 1s infinite; }
+  @media (max-width: 560px) { .hud code, .hud .brand { display: none; } .hud { padding-left: 6px; } }
+
+  /* chapters */
+  .chapter { min-height: 100svh; padding: 16vh var(--gutter); }
+  .chapter h2 { font: 400 clamp(1.8rem, 4.2vw, 3.4rem)/1.08 var(--display); letter-spacing: -.03em; margin: 0 0 20px; max-width: 18ch; }
+  .chapter h3 { font: 500 clamp(1.1rem, 2vw, 1.4rem)/1.2 var(--display); letter-spacing: -.02em; margin: 48px 0 18px; }
+  .glass { background: var(--glass); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 22px; }
+  .measure { max-width: 680px; }
+  .goal-quote { font: 300 clamp(1.4rem, 3vw, 2.2rem)/1.3 var(--display); letter-spacing: -.02em; margin: 0 0 12px; max-width: 30ch; overflow-wrap: anywhere; }
+  .muted { color: var(--dim); }
+  .facts { display: grid; grid-template-columns: max-content 1fr; gap: 10px 24px; margin: 28px 0 0; padding: 22px 24px; max-width: 680px; }
+  .facts dt { color: var(--dim); }
+  .facts dd { margin: 0; overflow-wrap: anywhere; }
+  .waiting-note { padding: 22px 24px; max-width: 560px; }
+  .waiting-note::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 12px;
+    background: var(--marigold); animation: beat 1.2s infinite; }
+
+  /* criteria fly in from depth, then tilt under the cursor */
+  .criteria { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 18px; perspective: 1000px; }
+  .crit { padding: 22px 22px 18px; position: relative; overflow: hidden; transform-style: preserve-3d; }
+  .crit strong { display: block; font: 500 17px/1.25 var(--display); letter-spacing: -.01em; margin-bottom: 8px; }
+  .crit .target { color: var(--marigold); margin: 0 0 6px; }
+  .crit p { margin: 0 0 10px; font-size: 15px; color: var(--dim); }
+  .crit::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .4s;
+    background: radial-gradient(circle at var(--gx, 50%) var(--gy, 50%), rgba(255, 255, 255, .12), transparent 55%); }
+  .crit:hover::after { opacity: 1; }
+  .depth { opacity: 0; transform: translateZ(-600px) rotateX(40deg); }
+  .depth.in { opacity: 1; transform: none; transition: transform 1.3s cubic-bezier(.16, 1, .3, 1) calc(var(--i) * 80ms), opacity .9s calc(var(--i) * 80ms); }
+  .depth.in.tilting { transition: transform .12s linear; }
+
+  /* plan: the timeline pins and slides sideways while the page scrolls down */
+  .pin-zone { height: calc(100svh + var(--extra, 0px)); }
+  .stage { position: sticky; top: 0; height: 100svh; overflow: hidden; display: flex; flex-direction: column; justify-content: center; }
+  .stage header { padding: 0 var(--gutter); }
+  .track { display: flex; gap: 22px; width: max-content; padding: 12px var(--gutter); list-style: none; margin: 0; will-change: transform; }
+  .step { flex: none; width: min(340px, 78vw); padding: 24px; display: flex; flex-direction: column; gap: 10px; transition: border-color .4s, box-shadow .4s; }
+  .step .who { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .step .n { font: 600 13px var(--mono); color: var(--dim); }
+  .step .agent { font: 500 13px var(--body); color: var(--hue, var(--paper)); }
+  .step strong { font: 500 18px/1.3 var(--display); letter-spacing: -.015em; }
+  .chip { font: 600 12px/1 var(--mono); padding: 7px 10px; border-radius: 999px; background: rgba(236, 231, 218, .08); color: var(--dim); white-space: nowrap; }
+  .step[data-state="running"] { border-color: var(--marigold); box-shadow: 0 0 50px rgba(255, 176, 0, .18); }
+  .step[data-state="running"] .chip, .step[data-state="waiting"] .chip { color: var(--night); background: var(--marigold); }
+  .step[data-state="done"] .chip { color: var(--paper); background: rgba(127, 227, 255, .16); }
+  .step[data-state="failed"] .chip { color: var(--night); background: var(--rose); }
+  .step .err { color: var(--rose); font-size: 14px; margin: 0; }
+  details summary { cursor: pointer; color: var(--dim); font-size: 14px; }
+  pre { margin: 8px 0 0; padding: 12px; background: rgba(0, 0, 0, .35); border-radius: 12px; overflow: auto; max-height: 260px; font-size: 12px; color: var(--paper); }
+  @media (max-width: 759px), (prefers-reduced-motion: reduce) {
+    .pin-zone { height: auto; }
+    .stage { position: static; height: auto; padding: 16vh 0 0; }
+    .track { width: auto; flex-direction: column; }
+    .step { width: 100%; max-width: 560px; }
+  }
+
+  /* the swipe cards: fling right to say yes, left to say no */
+  .verdict-wrap { padding: 10vh var(--gutter) 16vh; display: grid; justify-items: start; }
+  .swipe { position: relative; width: min(520px, 100%); padding: 30px 28px 26px; border-radius: 30px; touch-action: pan-y; cursor: grab; user-select: none;
+    --pull: 0; box-shadow: 0 30px 80px rgba(0, 0, 0, .45); }
+  .swipe.dragging { cursor: grabbing; }
+  .swipe h2 { font: 400 clamp(1.6rem, 3.4vw, 2.4rem)/1.1 var(--display); letter-spacing: -.03em; margin: 0 0 10px; }
+  .swipe p { margin: 0 0 8px; }
+  .swipe .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 22px; }
+  .stamp { position: absolute; top: 22px; font: 700 18px var(--display); padding: 8px 14px; border-radius: 12px; pointer-events: none; transform: rotate(-12deg); }
+  .stamp.yes { right: 22px; color: var(--marigold); box-shadow: inset 0 0 0 2px var(--marigold); opacity: max(0, var(--pull)); }
+  .stamp.no { left: 22px; color: var(--rose); box-shadow: inset 0 0 0 2px var(--rose); opacity: max(0, calc(var(--pull) * -1)); transform: rotate(12deg); }
+  .gesture-hint { font-size: 14px; color: var(--dim); }
+  #approval-section .verdict-wrap { justify-items: end; }
+
+  /* the recommendation */
+  #report-section { text-align: left; }
+  .lead-in { font: 400 15px var(--mono); color: var(--marigold); margin: 0 0 18px; }
+  .pick { font: 500 clamp(2rem, 5.6vw, 5rem)/1.04 var(--display); letter-spacing: -.035em; margin: 0; max-width: 16ch; perspective: 700px; overflow-wrap: anywhere; }
+  .pick:not(.in) .ch { opacity: 0; }
+  .pick.in .ch { animation: rise 1.1s cubic-bezier(.16, 1, .3, 1) both; animation-delay: calc(var(--i) * 18ms); }
+  .full-name { color: var(--dim); font-size: 14px; max-width: 70ch; margin: 18px 0 0; }
+  .price { display: inline-block; font: 300 clamp(2.4rem, 6vw, 4.4rem)/1 var(--display); letter-spacing: -.03em; color: var(--marigold); margin: 30px 0 6px; text-decoration: none; }
+  .price small { font: 500 16px var(--body); color: var(--paper); margin-left: 10px; letter-spacing: 0; }
+  .why { font-size: 19px; max-width: 62ch; }
+  .deck { position: relative; max-width: 520px; perspective: 1200px; margin-top: 10px; }
+  .alt { position: absolute; left: 0; top: 0; width: 100%; padding: 24px; cursor: grab; touch-action: pan-y; user-select: none; --pull: 0;
+    transform: translateY(calc(var(--d) * 14px)) scale(calc(1 - var(--d) * .05)); opacity: calc(1 - var(--d) * .3);
+    transition: transform .6s cubic-bezier(.2, 1.4, .4, 1), opacity .6s; background: var(--deep); }
+  .alt:not(:last-child) { pointer-events: none; }
+  .alt.dragging { transition: none; }
+  .alt .name { font: 500 17px/1.3 var(--display); margin: 0 0 6px; }
+  .alt .offer { color: var(--marigold); margin: 0 0 8px; }
+  .alt p { margin: 0; color: var(--dim); font-size: 15px; }
+  .caveats { padding-left: 22px; max-width: 68ch; }
+  .caveats li { margin: 6px 0; }
+  .issues { list-style: none; padding: 0; margin: 0 0 18px; max-width: 72ch; }
+  .issues li { display: flex; gap: 12px; align-items: baseline; padding: 8px 0; border-top: 1px solid var(--line); }
+  .sev { font: 600 11px/1 var(--mono); padding: 5px 8px; border-radius: 999px; background: rgba(236, 231, 218, .1); flex: none; }
+  .sev.high { background: var(--rose); color: var(--night); }
+  .sev.medium { background: rgba(255, 176, 0, .85); color: var(--night); }
+  .product { color: var(--dim); font-size: 14px; margin: 18px 0 4px; }
+
+  /* activity log */
+  .log { list-style: none; margin: 0; padding: 18px 20px; max-width: 900px; font: 13px/1.5 var(--mono); max-height: 70vh; overflow: auto; }
+  .log li { padding: 6px 0; border-top: 1px solid rgba(236, 231, 218, .06); }
+  .log li:first-child { border-top: 0; }
+  .log .line { display: flex; gap: 14px; flex-wrap: wrap; animation: type .7s steps(28) both; }
+  @keyframes type { from { clip-path: inset(0 100% 0 0); } }
+  .log .seq { color: #5c6290; }
+  .log .ev { color: var(--glacier); }
+  .log details summary { font-size: 12px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .depth { opacity: 1; transform: none; }
+    .pick:not(.in) .ch { opacity: 1; }
+  }
 </style>
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
+<div id="labels" aria-hidden="true"></div>
+
+<header id="hud" class="hud" hidden>
+  <span class="brand">Orchestrator</span>
+  <button id="pill" class="pill" type="button" title="Jump to what needs you"><span class="dot"></span><span id="pill-text" aria-hidden="true"></span></button>
+  <span id="run-status" class="sr" aria-live="polite"></span>
+  <code id="run-id"></code>
+  <span id="conn" class="conn" hidden>Connection lost. Retrying…</span>
+</header>
+
 <main>
-  <h1>Multi-Agent Task Orchestrator</h1>
-  <p class="muted">Say what you want to buy. A research team of agents searches Indian stores, checks specs and reviews against criteria from buying guides, critiques the shortlist, and recommends one. Review the plan before it runs, and approve the email before it goes out.</p>
-
-  <form id="goal-form" novalidate>
-    <label for="goal">Goal</label>
-    <textarea id="goal" name="goal" maxlength="2000" required aria-describedby="goal-help goal-error"
-      placeholder="e.g. I need a laptop for programming + gaming under ₹1 lakh."></textarea>
-    <div id="goal-help" class="muted">10–2000 characters.</div>
-    <p id="goal-error" class="error" role="alert"></p>
-    <button id="submit" type="submit">Submit goal</button>
-  </form>
-
-  <section id="run" hidden aria-labelledby="run-heading">
-    <h2 id="run-heading">Run</h2>
-    <div class="panel">
-      <dl>
-        <dt>Status</dt><dd><span id="run-status" class="status" aria-live="polite"></span></dd>
-        <dt>Run ID</dt><dd><code id="run-id"></code></dd>
-        <dt>Version</dt><dd id="run-version"></dd>
-        <dt>Goal</dt><dd id="run-goal"></dd>
-        <dt>Created</dt><dd id="run-created"></dd>
-      </dl>
-      <p id="run-error" class="error" hidden></p>
-      <p id="conn" class="muted" hidden>Connection lost. Retrying…</p>
-    </div>
-
-    <section id="plan-section" hidden aria-labelledby="plan-heading">
-      <h2 id="plan-heading">Plan</h2>
-      <div class="panel">
-        <div id="plan-requirements"></div>
-        <p id="plan-summary"></p>
-        <ol id="plan-steps" class="steps"></ol>
-        <div id="plan-actions" class="actions" hidden>
-          <button id="confirm-plan" type="button">Confirm plan</button>
-          <button id="reject-plan" type="button" class="secondary">Reject plan</button>
-        </div>
-        <p id="plan-decision-error" class="error decision-error" role="alert"></p>
+  <section class="hero" data-shot="hero">
+    <h1 id="headline" class="split"></h1>
+    <p class="lede">Tell the team what you need and what you can spend. They read buying guides, compare Indian stores, check specs and reviews, argue it out, and recommend one. You approve the plan before they start and the email before it goes out.</p>
+    <form id="goal-form" class="goal-form" novalidate>
+      <label for="goal">What do you want to buy?</label>
+      <textarea id="goal" name="goal" maxlength="2000" required aria-describedby="goal-help goal-error"
+        placeholder="e.g. I need a laptop for programming + gaming under ₹1 lakh."></textarea>
+      <div class="form-row">
+        <button id="submit" type="submit" class="magnet">Brief the team</button>
+        <span id="goal-help" class="hint">10–2000 characters</span>
       </div>
-    </section>
-
-    <section id="report-section" hidden aria-labelledby="report-heading">
-      <h2 id="report-heading">Recommendation</h2>
-      <div id="report" class="panel report"></div>
-    </section>
-
-    <section id="approval-section" hidden aria-labelledby="approval-heading">
-      <h2 id="approval-heading">Approve step</h2>
-      <div class="panel">
-        <p>This step needs your approval before it runs: <strong id="approval-step"></strong></p>
-        <details><summary>What it will use</summary><pre id="approval-payload"></pre></details>
-        <div class="actions">
-          <button id="approve-step" type="button">Approve and run</button>
-          <button id="reject-step" type="button" class="secondary">Reject</button>
-        </div>
-        <p id="approval-decision-error" class="error decision-error" role="alert"></p>
-      </div>
-    </section>
-
-    <h2>Activity</h2>
-    <div class="panel"><ol id="events" class="events"></ol></div>
+      <p id="goal-error" class="error" role="alert"></p>
+    </form>
   </section>
+
+  <div id="run" hidden>
+    <section id="brief" class="chapter" data-shot="brief" aria-labelledby="brief-heading">
+      <h2 id="brief-heading">You asked for</h2>
+      <p id="run-goal" class="goal-quote"></p>
+      <p class="muted">Started <span id="run-created"></span></p>
+      <p id="run-error" class="error" hidden></p>
+      <p id="planning-note" class="glass waiting-note" hidden>The requirement agent is reading buying guides to work out what matters. This takes a couple of minutes.</p>
+      <div id="plan-requirements"></div>
+    </section>
+
+    <section id="plan-section" data-shot="plan" hidden aria-labelledby="plan-heading">
+      <div class="pin-zone" id="pin-zone">
+        <div class="stage">
+          <header>
+            <h2 id="plan-heading">The plan</h2>
+            <p id="plan-summary" class="measure muted"></p>
+          </header>
+          <ol id="plan-steps" class="track"></ol>
+        </div>
+      </div>
+      <div id="plan-actions" class="verdict-wrap" hidden>
+        <div id="plan-card" class="swipe glass">
+          <span class="stamp yes" aria-hidden="true">Confirm</span><span class="stamp no" aria-hidden="true">Reject</span>
+          <h2>Run this plan?</h2>
+          <p class="gesture-hint">Fling this card right to confirm or left to reject, or use the buttons.</p>
+          <div class="actions">
+            <button id="confirm-plan" type="button" class="magnet">Confirm plan</button>
+            <button id="reject-plan" type="button" class="ghost">Reject plan</button>
+          </div>
+          <p id="plan-decision-error" class="error" role="alert"></p>
+        </div>
+      </div>
+    </section>
+
+    <section id="report-section" class="chapter" data-shot="report" hidden aria-labelledby="report-pick">
+      <p class="lead-in">The team recommends</p>
+      <h2 id="report-pick" class="pick split"></h2>
+      <p id="report-full" class="full-name"></p>
+      <a id="report-price" class="price" target="_blank" rel="noopener"></a>
+      <p id="report-why" class="why"></p>
+      <div id="report-rest"></div>
+    </section>
+
+    <section id="approval-section" data-shot="approval" hidden aria-labelledby="approval-heading">
+      <div class="verdict-wrap">
+        <div id="approval-card" class="swipe glass">
+          <span class="stamp yes" aria-hidden="true">Approve</span><span class="stamp no" aria-hidden="true">Reject</span>
+          <h2 id="approval-heading">Approve this step</h2>
+          <p>It needs your approval before it runs: <strong id="approval-step"></strong></p>
+          <details><summary>What it will use</summary><pre id="approval-payload"></pre></details>
+          <p class="gesture-hint">Fling right to approve, left to reject.</p>
+          <div class="actions">
+            <button id="approve-step" type="button" class="magnet">Approve and run</button>
+            <button id="reject-step" type="button" class="ghost">Reject</button>
+          </div>
+          <p id="approval-decision-error" class="error" role="alert"></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="chapter" data-shot="activity" aria-labelledby="activity-heading">
+      <h2 id="activity-heading">Everything that happened</h2>
+      <ol id="events" class="log glass"></ol>
+    </section>
+  </div>
 </main>
 
-<script>
+<script type="module">
 const FINAL = new Set(["COMPLETED", "PLANNING_FAILED", "EXECUTION_FAILED", "REJECTED", "ABORTED"]);
+const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $ = (id) => document.getElementById(id);
-let runId = null, lastSequence = 0, timer = null, currentRun = null;
+const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text ?? "", className: className ?? "" });
+const rupees = (n) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+const isWeb = (url) => /^https?:\/\//.test(url ?? "");  // a fetched page's URL; never a javascript: link
+let runId = null, lastSequence = 0, timer = null, currentRun = null, planKey = null, reportShown = false;
+
+// The agents, in pipeline order, with each one's colour in the sky. Steps are matched by their tool.
+const AGENTS = [
+  { key: "requirements",   name: "Requirement", color: "#7fe3ff", pos: [-13, 0, 0] },
+  { key: "agent.research", name: "Research",    color: "#6f9dff", pos: [-7.5, 1.5, -2] },
+  { key: "agent.price",    name: "Price",       color: "#b48cff", pos: [-1.5, 5, 1] },
+  { key: "agent.specs",    name: "Specs",       color: "#ff7ad9", pos: [-1, 0, -3.5] },
+  { key: "agent.review",   name: "Review",      color: "#ff9a5b", pos: [-1.5, -5, 1] },
+  { key: "agent.critic",   name: "Critic",      color: "#ff4f79", pos: [5, 0.5, 0] },
+  { key: "agent.decision", name: "Decision",    color: "#ffb000", pos: [10, -0.5, -1] },
+  { key: "notify.email",   name: "Email",       color: "#ece7da", pos: [14.5, -3, -3] },
+];
+const AGENT = Object.fromEntries(AGENTS.map(a => [a.key, a]));
+const PIPELINE = [["requirements", "agent.research"], ["agent.research", "agent.price"], ["agent.research", "agent.specs"],
+  ["agent.research", "agent.review"], ["agent.price", "agent.critic"], ["agent.specs", "agent.critic"], ["agent.review", "agent.critic"],
+  ["agent.critic", "agent.decision"], ["agent.decision", "notify.email"]];
+
+// The sky is optional: until (or unless) WebGL and Three.js load, these do nothing and the page works without them.
+let sky = { states() {}, edges() {}, shot() {}, focus() {}, shock() {} };
+const skyWants = { shot: "hero", states: null, done: false, edges: PIPELINE };  // replayed once the sky has loaded
+
+// ---------- small effects ----------
+
+function splitChars(node, lines) {
+  node.replaceChildren();
+  node.setAttribute("aria-label", lines.join(" "));
+  let i = 0;
+  for (const text of lines) {
+    const line = el("span", "", "line");
+    line.setAttribute("aria-hidden", "true");
+    text.split(" ").forEach((word, n) => {
+      if (n) line.append(" ");
+      const w = el("span", "", "w");
+      for (const c of word) { const ch = el("span", c, "ch"); ch.style.setProperty("--i", i++); w.append(ch); }
+      line.append(w);
+    });
+    node.append(line);
+  }
+  return [...node.querySelectorAll(".ch")];
+}
+
+// The status pill's text decodes from noise into the new words. Screen readers get the plain text from #run-status.
+function scramble(node, text) {
+  if (node.dataset.text === text) return;
+  node.dataset.text = text;
+  clearInterval(node._timer);
+  if (reduced) { node.textContent = text; return; }
+  const glyphs = "▚▞▖▗▘▝◆◇○●";
+  let shown = 0;
+  node._timer = setInterval(() => {
+    shown += 0.7;
+    node.textContent = [...text].map((c, i) => i < shown || c === " " ? c : glyphs[Math.random() * glyphs.length | 0]).join("");
+    if (shown >= text.length) clearInterval(node._timer);
+  }, 28);
+}
+
+function magnetic(button) {
+  if (reduced) return;
+  button.addEventListener("pointermove", (e) => {
+    const r = button.getBoundingClientRect();
+    button.style.transform = `translate(${(e.clientX - r.left - r.width / 2) * .3}px, ${(e.clientY - r.top - r.height / 2) * .45}px)`;
+  });
+  button.addEventListener("pointerleave", () => { button.style.transform = ""; });
+}
+
+function tilt(card) {
+  if (reduced) return;
+  card.addEventListener("pointermove", (e) => {
+    const r = card.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    card.classList.add("tilting");
+    card.style.transform = `rotateY(${(x - .5) * 16}deg) rotateX(${(.5 - y) * 16}deg) translateZ(20px)`;
+    card.style.setProperty("--gx", `${x * 100}%`);
+    card.style.setProperty("--gy", `${y * 100}%`);
+  });
+  card.addEventListener("pointerleave", () => { card.classList.remove("tilting"); card.style.transform = ""; });
+}
+
+// Drag a card; let go past the threshold (or flick it) and it flies off that way and calls left() or right().
+// Short of that it springs back. Every swipe has a button doing the same thing.
+function swipeable(card, { left, right, threshold = 130 }) {
+  let startX = null, dx = 0, lastX = 0, lastT = 0, speed = 0;
+  const place = () => { card.style.transform = `translateX(${dx}px) rotate(${dx * .05}deg)`; card.style.setProperty("--pull", Math.max(-1, Math.min(1, dx / threshold))); };
+  card.addEventListener("pointerdown", (e) => {
+    if (e.button || e.target.closest("button, a, summary, pre, textarea")) return;
+    startX = lastX = e.clientX; lastT = e.timeStamp; dx = speed = 0;
+    card.setPointerCapture(e.pointerId);
+    card.classList.add("dragging");
+  });
+  card.addEventListener("pointermove", (e) => {
+    if (startX === null) return;
+    dx = e.clientX - startX;
+    speed = (e.clientX - lastX) / Math.max(1, e.timeStamp - lastT);
+    lastX = e.clientX; lastT = e.timeStamp;
+    place();
+  });
+  const release = async () => {
+    if (startX === null) return;
+    startX = null;
+    card.classList.remove("dragging");
+    const dir = Math.abs(speed) > .8 ? Math.sign(speed) : Math.abs(dx) > threshold ? Math.sign(dx) : 0;
+    const action = dir > 0 ? right : dir < 0 ? left : null;
+    if (action) {
+      sky.shock();
+      if (!reduced) await card.animate([{ transform: card.style.transform }, { transform: `translateX(${dir * 110}vw) rotate(${dir * 30}deg)`, opacity: 0 }],
+        { duration: 420, easing: "cubic-bezier(.5, 0, .75, 0)", fill: "forwards" }).finished;
+      await action();
+    }
+    settle(card);
+  };
+  card.addEventListener("pointerup", release);
+  card.addEventListener("pointercancel", release);
+}
+
+function settle(card) {
+  const from = card.style.transform;
+  card.getAnimations().forEach(a => a.cancel());
+  card.style.transform = "";
+  card.style.setProperty("--pull", 0);
+  if (!reduced && from && from !== "translateX(0px) rotate(0deg)")
+    card.animate([{ transform: from }, { transform: getComputedStyle(card).transform }], { duration: 750, easing: "cubic-bezier(.2, 1.7, .4, 1)" });
+}
+
+function countUp(node, value, suffix) {
+  const label = () => el("small", suffix);
+  if (reduced) { node.replaceChildren(rupees(value), label()); return; }
+  const start = performance.now();
+  const frame = (now) => {
+    const t = Math.min(1, (now - start) / 1600), eased = t === 1 ? 1 : 1 - Math.pow(2, -10 * t);
+    node.replaceChildren(rupees(value * eased), label());
+    if (t < 1) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+// Elements get .in the first time they scroll into view; that starts their CSS reveal.
+const revealer = new IntersectionObserver((entries) => {
+  for (const entry of entries) if (entry.isIntersecting) { entry.target.classList.add("in"); revealer.unobserve(entry.target); entry.target.onReveal?.(); }
+}, { threshold: .15 });
+
+// The camera flies to whichever chapter is crossing the middle of the screen.
+const shots = new IntersectionObserver((entries) => {
+  for (const entry of entries) if (entry.isIntersecting) sky.shot(skyWants.shot = entry.target.dataset.shot);
+}, { rootMargin: "-50% 0px -50% 0px" });
+document.querySelectorAll("[data-shot]").forEach(s => shots.observe(s));
+
+// The hero headline: letters thicken as the pointer passes over them.
+const headChars = splitChars($("headline"), ["Seven agents.", "One thing worth buying."]);
+let pointer = null, waveDirty = false;
+addEventListener("pointermove", (e) => { pointer = [e.clientX, e.clientY]; waveDirty = true; }, { passive: true });
+addEventListener("scroll", () => { waveDirty = true; }, { passive: true });
+
+// The plan's step cards slide sideways while its pinned stage holds still.
+let trackX = 0, trackOver = 0;
+function measureTrack() {
+  const track = $("plan-steps");
+  trackOver = matchMedia("(min-width: 760px)").matches && !reduced ? Math.max(0, track.scrollWidth - innerWidth) : 0;
+  $("pin-zone").style.setProperty("--extra", `${trackOver}px`);
+  if (!trackOver) track.style.transform = "";
+}
+addEventListener("resize", measureTrack);
+document.fonts.ready.then(measureTrack);
+
+(function frame() {
+  if (waveDirty && pointer && !reduced && scrollY < innerHeight) {
+    waveDirty = false;
+    const [px, py] = pointer;
+    const rects = headChars.map(c => c.getBoundingClientRect());
+    rects.forEach((r, i) => {
+      const d = Math.hypot(r.left + r.width / 2 - px, r.top + r.height / 2 - py);
+      headChars[i].style.fontWeight = Math.round(300 + 600 * Math.exp(-(d * d) / (2 * 140 * 140)));
+    });
+  }
+  if (trackOver && !$("plan-section").hidden) {
+    const p = Math.max(0, Math.min(1, -$("pin-zone").getBoundingClientRect().top / trackOver));
+    trackX += (-p * trackOver - trackX) * .12;
+    $("plan-steps").style.transform = `translate3d(${trackX.toFixed(1)}px, 0, 0)`;
+  }
+  requestAnimationFrame(frame);
+})();
+
+document.querySelectorAll(".magnet").forEach(magnetic);
+addEventListener("pointerdown", (e) => { if (!e.target.closest("button, a, textarea, summary, pre, .swipe, .alt")) sky.shock(); });
+
+// ---------- the run ----------
 
 async function api(path, options = {}) {
   const res = await fetch(`/api/v1${path}`, { headers: { "Content-Type": "application/json" }, ...options });
@@ -131,8 +515,6 @@ async function api(path, options = {}) {
   if (!res.ok) throw Object.assign(new Error(body.error?.message || `Request failed (${res.status})`), { status: res.status });
   return body;
 }
-
-const time = (iso) => new Date(iso).toLocaleTimeString();
 
 $("goal-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -143,7 +525,9 @@ $("goal-form").addEventListener("submit", async (event) => {
   try {
     const run = await api("/runs", { method: "POST", body: JSON.stringify({ goal }) });
     history.replaceState(null, "", `?run=${run.id}`);
+    sky.shock();
     watch(run.id);
+    requestAnimationFrame(() => $("brief").scrollIntoView({ behavior: reduced ? "auto" : "smooth" }));
   } catch (err) {
     $("goal-error").textContent = err.message.replace(/^goal: /, "");
     $("goal").setAttribute("aria-invalid", "true");
@@ -158,11 +542,14 @@ function watch(id) {
   runId = id;
   lastSequence = 0;
   currentRun = null;
+  planKey = null;
+  reportShown = false;
   $("events").replaceChildren();
-  $("plan-section").hidden = true;
-  $("report-section").hidden = true;
-  $("approval-section").hidden = true;
+  $("plan-requirements").replaceChildren();
+  $("plan-steps").replaceChildren();
+  ["plan-section", "report-section", "approval-section"].forEach(s => { $(s).hidden = true; });
   $("run").hidden = false;
+  $("hud").hidden = false;
   poll();
 }
 
@@ -178,54 +565,103 @@ async function poll() {
     ]);
     if (id !== runId) return;  // a newer run was started meanwhile
     $("conn").hidden = true;
-    renderRun(run);
+    renderRun(run, plan);
     renderPlan(plan, run);
     renderReport(plan?.steps.find(s => s.tool === "agent.decision")?.result);
     renderApproval(plan, run);
+    renderSky(plan, run);
     events.forEach(renderEvent);
     if (FINAL.has(run.status)) return;
   } catch (err) {
-    if (err.status === 404 || err.status === 422) { $("run-status").textContent = "NOT FOUND"; return; }
+    if (err.status === 404 || err.status === 422) { showStatus("Run not found", "bad", "NOT FOUND"); return; }
     $("conn").hidden = false;
   }
   timer = setTimeout(poll, 1500);
 }
 
-function renderRun(run) {
+const STATUS_WORDS = {
+  CREATED: ["Queued", "busy"], PLANNING: ["Planning", "busy"], PLAN_READY: ["Plan ready for you", "you"], EXECUTING: ["Agents at work", "busy"],
+  AWAITING_APPROVAL: ["Needs your approval", "you"], COMPLETED: ["Done", "good"], PLANNING_FAILED: ["Planning failed", "bad"],
+  EXECUTION_FAILED: ["Run failed", "bad"], REJECTED: ["Rejected", "bad"], ABORTED: ["Aborted", "bad"],
+};
+
+function showStatus(words, tone, raw) {
+  scramble($("pill-text"), words);
+  $("pill").dataset.tone = tone;
+  $("run-status").textContent = `${words} (${raw})`;
+}
+
+function renderRun(run, plan) {
   currentRun = run;
-  const status = $("run-status");
-  status.textContent = run.status;
-  status.className = "status" + (run.status.endsWith("FAILED") || run.status === "REJECTED" || run.status === "ABORTED" ? " failed" : run.status === "COMPLETED" ? " done" : "");
-  $("run-id").textContent = run.id;
-  $("run-version").textContent = run.state_version;
+  const [words, tone] = STATUS_WORDS[run.status] ?? [run.status, "busy"];
+  showStatus(words, tone, run.status);
+  $("run-id").textContent = run.id.slice(0, 8);
+  $("run-id").title = `Run ${run.id}, version ${run.state_version}`;
   $("run-goal").textContent = run.goal;
   $("run-created").textContent = new Date(run.created_at).toLocaleString();
   $("run-error").hidden = !run.error;
   $("run-error").textContent = run.error || "";
+  $("planning-note").hidden = !!plan?.requirements || !["CREATED", "PLANNING"].includes(run.status);
 }
+
+// The pill jumps to whatever needs the operator, or to the newest result.
+$("pill").addEventListener("click", () => {
+  const target = currentRun?.status === "PLAN_READY" ? $("plan-actions") : currentRun?.status === "AWAITING_APPROVAL" ? $("approval-section")
+    : !$("report-section").hidden ? $("report-section") : !$("plan-section").hidden ? $("plan-section") : $("brief");
+  target.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "start" });
+});
+
+// The step that's running now: the worker runs one at a time, the first pending step whose inputs are all done.
+function runningStep(plan, run) {
+  if (run.status !== "EXECUTING") return null;
+  const done = new Set(plan.steps.filter(s => s.status === "COMPLETED").map(s => s.step_key));
+  return plan.steps.find(s => s.status === "PENDING" && s.depends_on.every(k => done.has(k))) ?? null;
+}
+
+function stepState(step, running) {
+  if (step.status === "COMPLETED") return "done";
+  if (step.status === "FAILED" || step.status === "REJECTED") return "failed";
+  if (step.status === "AWAITING_APPROVAL") return "waiting";
+  return step === running ? "running" : "planned";
+}
+
+const CHIP = { done: "Done", failed: "Failed", waiting: "Needs approval", running: "Working…", planned: "Queued" };
 
 function renderPlan(plan, run) {
   $("plan-section").hidden = !plan;
   if (!plan) return;
-  renderRequirements(plan.requirements);
-  $("plan-summary").textContent = plan.summary;
-  const list = $("plan-steps");
-  list.replaceChildren();
+  const key = `${plan.id}:${plan.version}`;
+  if (key !== planKey) {  // build once per plan version; later polls only update each step's state
+    planKey = key;
+    renderRequirements(plan.requirements);
+    $("plan-summary").textContent = plan.summary;
+    $("plan-steps").replaceChildren(...plan.steps.map((step, i) => {
+      const card = el("li", "", "step glass");
+      card.dataset.key = step.step_key;
+      card.style.setProperty("--hue", AGENT[step.tool]?.color ?? "var(--paper)");
+      const who = el("div", "", "who");
+      const name = el("span", "", "");
+      name.append(el("span", `${i + 1} `, "n"), el("span", AGENT[step.tool]?.name ?? step.tool, "agent"));
+      who.append(name, el("span", "", "chip"));
+      const details = el("details");
+      details.append(el("summary", "Arguments and result"), el("pre"));
+      card.append(who, el("strong", step.summary), el("p", "", "err"), details);
+      card.addEventListener("pointerenter", () => sky.focus(step.tool));
+      card.addEventListener("pointerleave", () => sky.focus(null));
+      return card;
+    }));
+    measureTrack();
+  }
+  const running = runningStep(plan, run);
   for (const step of plan.steps) {
-    const item = document.createElement("li");
-    const title = document.createElement("strong");
-    title.textContent = step.summary;
-    const state = document.createElement("div");
-    state.className = "step-state";
-    state.textContent = `${step.tool} · ${step.status}`;
-    const details = document.createElement("details");
-    const summary = document.createElement("summary");
-    summary.textContent = "Arguments and result";
-    const pre = document.createElement("pre");
-    pre.textContent = JSON.stringify({ arguments: step.arguments, result: step.result, error: step.error }, null, 2);
-    details.append(summary, pre);
-    item.append(title, state, details);
-    list.append(item);
+    const card = $("plan-steps").querySelector(`[data-key="${CSS.escape(step.step_key)}"]`);
+    const state = stepState(step, running);
+    card.dataset.state = state;
+    card.querySelector(".chip").textContent = CHIP[state];
+    card.querySelector(".err").textContent = step.error ?? "";
+    const json = JSON.stringify({ arguments: step.arguments, result: step.result, error: step.error }, null, 2);
+    const pre = card.querySelector("pre");
+    if (pre.textContent !== json) pre.textContent = json;
   }
   $("plan-actions").hidden = run.status !== "PLAN_READY";
 }
@@ -235,78 +671,94 @@ function renderRequirements(req) {
   const box = $("plan-requirements");
   box.replaceChildren();
   if (!req) return;
-  const facts = document.createElement("dl");
+  const facts = el("dl", "", "facts glass");
   const rows = [["Looking for", req.category || "—"],
-                ["Budget", req.budget_inr ? `₹${req.budget_inr.toLocaleString("en-IN")}` : "none given"],
+                ["Budget", req.budget_inr ? rupees(req.budget_inr) : "none given"],
                 ["Uses", req.uses.join(", ") || "—"], ["Must have", req.must_haves.join(", ") || "—"]];
-  for (const [label, value] of rows) {
-    const dt = document.createElement("dt"), dd = document.createElement("dd");
-    dt.textContent = label; dd.textContent = value;
-    facts.append(dt, dd);
-  }
-  const heading = document.createElement("p");
-  heading.innerHTML = "<strong>Criteria from buying guides</strong>";
-  box.append(facts, heading);
+  for (const [label, value] of rows) facts.append(el("dt", label), el("dd", value));
+  box.append(facts, el("h3", "What matters for this kind of product"));
   if (!req.criteria?.length) {
-    const none = document.createElement("p");
-    none.className = "muted";
-    none.textContent = `No criteria were fetched${req.criteria_error ? `: ${req.criteria_error}` : ""}. The team will judge on the request alone.`;
-    box.append(none);
+    box.append(el("p", `No criteria were fetched${req.criteria_error ? `: ${req.criteria_error}` : ""}. The team will judge on the request alone.`, "muted"));
     return;
   }
-  const list = document.createElement("ul");
-  list.className = "criteria";
-  for (const c of req.criteria) {
-    const li = document.createElement("li");
-    const name = document.createElement("strong"), text = document.createElement("span"), link = document.createElement("a");
-    name.textContent = c.name;
-    text.textContent = `: ${c.target}. ${c.why} `;
-    link.href = c.source_url; link.textContent = "source"; link.target = "_blank"; link.rel = "noopener";
-    li.append(name, text);
-    if (/^https?:\/\//.test(c.source_url)) li.append(link);  // a fetched page's URL; never a javascript: link
-    list.append(li);
-  }
+  const list = el("ul", "", "criteria");
+  req.criteria.forEach((c, i) => {
+    const card = el("li", "", "crit glass depth");
+    card.style.setProperty("--i", i);
+    card.append(el("strong", c.name), el("p", c.target, "target"), el("p", c.why));
+    if (isWeb(c.source_url)) card.append(Object.assign(el("a", "Source"), { href: c.source_url, target: "_blank", rel: "noopener" }));
+    tilt(card);
+    revealer.observe(card);
+    list.append(card);
+  });
   box.append(list);
 }
 
-const el = (tag, text, className) => Object.assign(document.createElement(tag), { textContent: text ?? "", className: className ?? "" });
-const rupees = (n) => `₹${Math.round(n).toLocaleString("en-IN")}`;
-
-function offerLine(choice) {
-  const p = el("p");
-  const link = el("a", `${rupees(choice.price_inr)} on ${choice.store}`);
-  if (/^https?:\/\//.test(choice.url)) { link.href = choice.url; link.target = "_blank"; link.rel = "noopener"; }  // never a javascript: link
-  p.append(link);
-  return p;
+function offerLink(link, choice) {
+  if (isWeb(choice.url)) { link.href = choice.url; link.target = "_blank"; link.rel = "noopener"; }
+  return link;
 }
 
-// The decision agent's report: the pick and why, runners-up, caveats, and the critic's issues.
+const shortName = (name) => name.split(/\s[|(–-]\s?|,\s/)[0].trim();
+
+// The decision agent's report: the pick unveiled big, a deck of runners-up to fling through, caveats, and the critic's issues.
 function renderReport(decision) {
   $("report-section").hidden = !decision;
-  if (!decision) return;
-  const box = $("report");
-  box.replaceChildren(el("h3", decision.pick.name), offerLine(decision.pick), el("p", decision.pick.why));
+  if (!decision || reportShown) return;
+  reportShown = true;
+  const pick = decision.pick;
+  const head = $("report-pick");
+  head.classList.remove("in");
+  splitChars(head, [shortName(pick.name)]);
+  $("report-full").textContent = shortName(pick.name) === pick.name ? "" : pick.name;
+  const price = offerLink($("report-price"), pick);
+  price.replaceChildren(rupees(pick.price_inr), el("small", `on ${pick.store}`));
+  $("report-why").textContent = pick.why;
+  head.onReveal = () => countUp(price, pick.price_inr, `on ${pick.store}`);
+  revealer.observe(head);
+
+  const rest = $("report-rest");
+  rest.replaceChildren();
   if (decision.runners_up.length) {
-    box.append(el("h3", "Runners-up"));
-    for (const choice of decision.runners_up) box.append(el("p", choice.name, "muted"), offerLine(choice), el("p", choice.why));
+    rest.append(el("h3", "Runners-up"));
+    if (decision.runners_up.length > 1) rest.append(el("p", "Fling the top card away to see the next.", "gesture-hint"));
+    const deck = el("div", "", "deck");
+    decision.runners_up.slice().reverse().forEach(choice => {  // the last child is on top
+      const card = el("article", "", "alt glass");
+      card.append(el("p", shortName(choice.name), "name"), offerLink(el("a", `${rupees(choice.price_inr)} on ${choice.store}`, "offer"), choice), el("p", choice.why));
+      card.title = choice.name;
+      if (decision.runners_up.length > 1) {
+        const toBack = () => { deck.prepend(card); stack(deck); };
+        swipeable(card, { left: toBack, right: toBack, threshold: 90 });
+      }
+      deck.append(card);
+    });
+    rest.append(deck);
+    requestAnimationFrame(() => stack(deck));
   }
   if (decision.caveats.length) {
-    const list = el("ul");
+    const list = el("ul", "", "caveats");
     decision.caveats.forEach(c => list.append(el("li", c)));
-    box.append(el("h3", "Before you buy"), list);
+    rest.append(el("h3", "Before you buy"), list);
   }
   if (decision.issues.length) {
-    box.append(el("h3", "Problems the critic found"));
+    rest.append(el("h3", "Problems the critic found"));
     for (const product of new Set(decision.issues.map(i => i.product))) {
-      const list = el("ul");
+      const list = el("ul", "", "issues");
       for (const issue of decision.issues.filter(i => i.product === product)) {
         const li = el("li");
-        li.append(el("span", issue.severity, `sev ${issue.severity}`), document.createTextNode(` ${issue.issue}`));
+        li.append(el("span", issue.severity, `sev ${issue.severity}`), el("span", issue.issue));
         list.append(li);
       }
-      box.append(el("p", product, "muted"), list);
+      rest.append(el("p", shortName(product), "product"), list);
     }
   }
+}
+
+function stack(deck) {
+  const cards = [...deck.children];
+  cards.forEach((card, i) => card.style.setProperty("--d", cards.length - 1 - i));
+  deck.style.height = `${Math.max(...cards.map(c => c.offsetHeight)) + 14 * (cards.length - 1)}px`;
 }
 
 function renderApproval(plan, run) {
@@ -316,44 +768,306 @@ function renderApproval(plan, run) {
   $("approval-step").textContent = `${step.summary} (${step.tool})`;
   // What the step works on: its arguments, plus the results of the steps it depends on (e.g. the ranked offers).
   const input = Object.fromEntries(plan.steps.filter(s => step.depends_on.includes(s.step_key)).map(s => [s.step_key, s.result]));
-  $("approval-payload").textContent = JSON.stringify({ arguments: step.arguments, input }, null, 2);
+  const json = JSON.stringify({ arguments: step.arguments, input }, null, 2);
+  if ($("approval-payload").textContent !== json) $("approval-payload").textContent = json;
+}
+
+function renderSky(plan, run) {
+  const states = Object.fromEntries(AGENTS.map(a => [a.key, "idle"]));
+  states.requirements = run.status === "PLANNING_FAILED" ? "failed" : plan?.requirements ? "done"
+    : ["CREATED", "PLANNING"].includes(run.status) ? "running" : "idle";
+  let edges = PIPELINE;
+  if (plan) {
+    const running = runningStep(plan, run), toolOf = Object.fromEntries(plan.steps.map(s => [s.step_key, s.tool]));
+    plan.steps.forEach(s => { states[s.tool] = stepState(s, running); });
+    edges = plan.steps.flatMap(s => s.depends_on.length ? s.depends_on.map(k => [toolOf[k], s.tool]) : [["requirements", s.tool]]);
+  }
+  Object.assign(skyWants, { states, edges, done: run.status === "COMPLETED" && !!plan?.steps.some(s => s.tool === "agent.decision" && s.result) });
+  sky.states(states, skyWants.done);
+  sky.edges(edges);
 }
 
 async function decide(path, decision, errorId, buttons) {
   if (!currentRun) return;
   $(errorId).textContent = "";
-  buttons.forEach(id => $(id).disabled = true);
+  buttons.forEach(id => { $(id).disabled = true; });
   try {
     await api(path, { method: "POST", body: JSON.stringify({ decision, expected_version: currentRun.state_version }) });
     await poll();
   } catch (err) {
     $(errorId).textContent = err.message;
   } finally {
-    buttons.forEach(id => $(id).disabled = false);
+    buttons.forEach(id => { $(id).disabled = false; });
   }
 }
 
-$("confirm-plan").addEventListener("click", () => decide(`/runs/${runId}/decision`, "confirm", "plan-decision-error", ["confirm-plan", "reject-plan"]));
-$("reject-plan").addEventListener("click", () => decide(`/runs/${runId}/decision`, "reject", "plan-decision-error", ["confirm-plan", "reject-plan"]));
-$("approve-step").addEventListener("click", () => decide(`/runs/${runId}/decision`, "approve", "approval-decision-error", ["approve-step", "reject-step"]));
-$("reject-step").addEventListener("click", () => decide(`/runs/${runId}/decision`, "reject", "approval-decision-error", ["approve-step", "reject-step"]));
+const planDecision = (d) => () => decide(`/runs/${runId}/decision`, d, "plan-decision-error", ["confirm-plan", "reject-plan"]);
+const stepDecision = (d) => () => decide(`/runs/${runId}/decision`, d, "approval-decision-error", ["approve-step", "reject-step"]);
+$("confirm-plan").addEventListener("click", planDecision("confirm"));
+$("reject-plan").addEventListener("click", planDecision("reject"));
+$("approve-step").addEventListener("click", stepDecision("approve"));
+$("reject-step").addEventListener("click", stepDecision("reject"));
+swipeable($("plan-card"), { right: planDecision("confirm"), left: planDecision("reject") });
+swipeable($("approval-card"), { right: stepDecision("approve"), left: stepDecision("reject") });
 
 function renderEvent(event) {
   lastSequence = Math.max(lastSequence, event.sequence);
-  const li = document.createElement("li");
-  const line = document.createElement("div");
-  line.innerHTML = "<strong></strong> <span class='muted'></span>";
-  line.children[0].textContent = event.event_type;
-  line.children[1].textContent = `#${event.sequence} · ${event.actor} · ${time(event.occurred_at)}`;
-  const details = document.createElement("details");
-  details.innerHTML = "<summary>Details</summary><pre></pre>";
-  details.querySelector("pre").textContent = JSON.stringify(event.payload, null, 2);
+  const li = el("li");
+  const line = el("div", "", "line");
+  line.append(el("span", `#${event.sequence}`, "seq"), el("span", new Date(event.occurred_at).toLocaleTimeString(), "muted"),
+              el("span", event.actor), el("span", event.event_type, "ev"));
+  const details = el("details");
+  details.append(el("summary", "Details"), el("pre", JSON.stringify(event.payload, null, 2)));
   li.append(line, details);
   $("events").append(li);
 }
 
 const initial = new URLSearchParams(location.search).get("run");
 if (initial) watch(initial);
+
+// ---------- the sky: a 3D constellation of the agents ----------
+
+startSky().catch((err) => { console.warn("3D sky off:", err); document.body.classList.add("no-webgl"); });
+
+async function startSky() {
+  const THREE = await import("three");
+  const [{ EffectComposer }, { RenderPass }, { UnrealBloomPass }, { OutputPass }] = await Promise.all([
+    import("three/addons/postprocessing/EffectComposer.js"), import("three/addons/postprocessing/RenderPass.js"),
+    import("three/addons/postprocessing/UnrealBloomPass.js"), import("three/addons/postprocessing/OutputPass.js")]);
+  const V = (a) => new THREE.Vector3(...a);
+  const NIGHT = 0x070b24;
+
+  const renderer = new THREE.WebGLRenderer({ canvas: $("sky"), antialias: true, powerPreference: "high-performance" });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(NIGHT);
+  const camera = new THREE.PerspectiveCamera(50, 1, .1, 500);
+  const composer = new EffectComposer(renderer);
+  composer.addPass(new RenderPass(scene, camera));
+  const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 1.05, .75, .12);
+  composer.addPass(bloom);
+  composer.addPass(new OutputPass());
+
+  const world = new THREE.Group();
+  scene.add(world);
+
+  // agents: a solid core and a slowly turning wireframe shell, with a DOM label
+  const nodes = new Map();
+  for (const a of AGENTS) {
+    const color = new THREE.Color(a.color);
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(.55, 4), new THREE.MeshBasicMaterial({ color: color.clone() }));
+    const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(1.15, 1),
+      new THREE.MeshBasicMaterial({ color: color.clone(), wireframe: true, transparent: true, opacity: .3 }));
+    const group = new THREE.Group();
+    group.add(core, shell);
+    group.position.copy(V(a.pos));
+    world.add(group);
+    const label = el("div", a.name, "node-label");
+    $("labels").append(label);
+    nodes.set(a.key, { ...a, group, core, shell, color, home: V(a.pos), state: "idle", glow: .25, label });
+  }
+
+  // the starfield: a flattened galaxy plus a far shell, bent towards the pointer like a gravity lens
+  const count = innerWidth < 760 ? 1800 : 4500;
+  const pos = new Float32Array(count * 3), col = new Float32Array(count * 3), size = new Float32Array(count), seed = new Float32Array(count);
+  const tints = [new THREE.Color("#7fe3ff"), new THREE.Color("#ece7da"), new THREE.Color("#b48cff"), new THREE.Color("#ffb000")];
+  for (let i = 0; i < count; i++) {
+    let x, y, z;
+    if (Math.random() < .65) {
+      const r = 8 + 90 * Math.pow(Math.random(), .8), t = Math.random() * Math.PI * 2 + r * .05;
+      x = Math.cos(t) * r; z = Math.sin(t) * r - 20; y = (Math.random() - .5) * (6 + r * .08);
+    } else {
+      const r = 120 + Math.random() * 60, u = Math.random() * 2 - 1, t = Math.random() * Math.PI * 2;
+      x = Math.sqrt(1 - u * u) * Math.cos(t) * r; y = u * r; z = Math.sqrt(1 - u * u) * Math.sin(t) * r;
+    }
+    pos.set([x, y, z], i * 3);
+    const c = tints[Math.random() < .6 ? 1 : Math.random() * 4 | 0];
+    col.set([c.r, c.g, c.b], i * 3);
+    size[i] = .4 + Math.pow(Math.random(), 4) * 2.2;
+    seed[i] = Math.random();
+  }
+  const starGeo = new THREE.BufferGeometry();
+  starGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  starGeo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  starGeo.setAttribute("aSize", new THREE.BufferAttribute(size, 1));
+  starGeo.setAttribute("aSeed", new THREE.BufferAttribute(seed, 1));
+  const starMat = new THREE.ShaderMaterial({
+    uniforms: { uTime: { value: 0 }, uPull: { value: 0 }, uMouse: { value: new THREE.Vector2(9, 9) }, uAspect: { value: 1 }, uPixel: { value: renderer.getPixelRatio() } },
+    vertexShader: `
+      uniform float uTime, uPull, uAspect, uPixel; uniform vec2 uMouse;
+      attribute float aSize, aSeed; attribute vec3 color; varying vec3 vColor; varying float vTwinkle;
+      void main() {
+        vec4 mv = modelViewMatrix * vec4(position, 1.);
+        gl_Position = projectionMatrix * mv;
+        vec2 ndc = gl_Position.xy / gl_Position.w, d = uMouse - ndc;
+        float f = exp(-dot(vec2(d.x * uAspect, d.y), vec2(d.x * uAspect, d.y)) * 7.) * uPull;
+        gl_Position.xy = (ndc + d * f) * gl_Position.w;
+        vColor = color; vTwinkle = .55 + .45 * sin(uTime * (1. + aSeed * 2.) + aSeed * 60.);
+        gl_PointSize = aSize * uPixel * (300. / -mv.z) * (1. + abs(f) * 2.5);
+      }`,
+    fragmentShader: `
+      varying vec3 vColor; varying float vTwinkle;
+      void main() { float a = smoothstep(.5, 0., length(gl_PointCoord - .5)); gl_FragColor = vec4(vColor * vTwinkle * 1.1, a); }`,
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  const stars = new THREE.Points(starGeo, starMat);
+  scene.add(stars);
+
+  // links between agents, coloured by their ends, and data motes flowing along links into the agent at work
+  const linkMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, depthWrite: false });
+  const MAX_LINKS = 32;
+  const linkPos = new Float32Array(MAX_LINKS * 6), linkCol = new Float32Array(MAX_LINKS * 6);
+  const linkGeo = new THREE.BufferGeometry();
+  linkGeo.setAttribute("position", new THREE.BufferAttribute(linkPos, 3));
+  linkGeo.setAttribute("color", new THREE.BufferAttribute(linkCol, 3));
+  const links = new THREE.LineSegments(linkGeo, linkMat);
+  world.add(links);
+  let pairs = [];
+  const MOTES = 18 * 9;
+  const motePos = new Float32Array(MOTES * 3);
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute("position", new THREE.BufferAttribute(motePos, 3));
+  const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({ color: 0xffc94d, size: .22, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+  world.add(motes);
+  links.frustumCulled = motes.frustumCulled = false;  // their buffers move every frame, so their bounds are never current
+
+  // camera shots per chapter; the camera springs between them
+  const at = (key, off) => () => nodes.get(key).home.clone().add(V(off));
+  const SHOTS = {
+    hero:     { eye: () => V([-4, 5, 28]),  look: () => V([-7, 1, 0]) },
+    brief:    { eye: at("requirements", [-3, 3, 14]), look: at("requirements", [-6, 0, 0]) },
+    plan:     { eye: () => V([-3, 11, 21]), look: () => V([1, -1, 0]) },
+    report:   { eye: at("agent.decision", [-9, 3, 19]), look: at("agent.decision", [-7, 0, 0]) },
+    approval: { eye: at("notify.email", [-9, 2, 9]), look: at("notify.email", [-4, 0, 0]) },
+    activity: { eye: () => V([0, 34, 8]),   look: () => V([0, 0, 0]) },
+  };
+  let shot = "hero", focusKey = null, finale = false, pullVel = 0, pullTarget = 0;
+  const eye = SHOTS.hero.eye(), look = SHOTS.hero.look(), mouse = new THREE.Vector2(0, 0), mouseSmooth = new THREE.Vector2(0, 0);
+  const portrait = () => camera.aspect < 1 ? 1.8 : camera.aspect < 1.4 ? 1.3 : 1;
+
+  addEventListener("pointermove", (e) => {
+    mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+    starMat.uniforms.uMouse.value.copy(mouse);
+    pullTarget = .35;
+  }, { passive: true });
+
+  sky = {
+    states(states, done) {
+      for (const [key, state] of Object.entries(states)) {
+        const n = nodes.get(key);
+        if (n) { n.state = state; n.label.dataset.state = state; }
+      }
+      if (done && !finale) sky.shock();
+      finale = done;
+    },
+    edges(next) { pairs = next.filter(([a, b]) => nodes.has(a) && nodes.has(b)).slice(0, MAX_LINKS); },
+    shot(name) { if (SHOTS[name]) shot = name; },
+    focus(key) {
+      focusKey = key;
+      nodes.forEach(n => n.label.classList.toggle("focus", n.key === key));
+    },
+    shock() { if (!reduced) { pullTarget = -1.4; setTimeout(() => { pullTarget = .2; }, 180); } },
+  };
+  sky.shot(skyWants.shot);
+  sky.edges(skyWants.edges);
+  if (skyWants.states) sky.states(skyWants.states, skyWants.done);
+
+  function resize() {
+    const w = innerWidth, h = innerHeight;
+    renderer.setSize(w, h, false);
+    composer.setSize(w, h);
+    bloom.resolution.set(w, h);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    starMat.uniforms.uAspect.value = camera.aspect;
+  }
+  addEventListener("resize", resize);
+  resize();
+
+  const AMBER = new THREE.Color("#ffb000"), ROSE = new THREE.Color("#ff4f79");
+  const clock = new THREE.Clock(), tmp = new THREE.Vector3(), target = new THREE.Vector3();
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
+    const ease = reduced ? 1 : 1 - Math.exp(-dt * 2.4);
+
+    // camera and pointer parallax
+    const s = SHOTS[shot], l = s.look();
+    target.copy(s.eye()).sub(l).multiplyScalar(portrait()).add(l);
+    eye.lerp(target, ease);
+    look.lerp(l, ease);
+    mouseSmooth.lerp(mouse, reduced ? 0 : 1 - Math.exp(-dt * 3));
+    camera.position.copy(eye).add(tmp.set(mouseSmooth.x * 2.2, mouseSmooth.y * 1.4, 0));
+    camera.lookAt(look);
+
+    // star lens: a spring towards the target pull; a shock pushes the stars away, then lets them fall back
+    pullVel += ((reduced ? 0 : pullTarget) - starMat.uniforms.uPull.value) * dt * 40;
+    pullVel *= Math.exp(-dt * 6);
+    starMat.uniforms.uPull.value += pullVel * dt;
+    pullTarget += (.12 - pullTarget) * dt * .8;
+    starMat.uniforms.uTime.value = reduced ? 0 : t;
+    if (!reduced) stars.rotation.y = t * .008;
+
+    // agents
+    const decision = nodes.get("agent.decision").home;
+    let orbit = 0;
+    nodes.forEach((n) => {
+      const pulse = reduced ? 0 : Math.sin(t * 5) * .5 + .5;
+      const want = { idle: .22, planned: .55, done: 1.1, running: 1.1 + pulse * 1.4, waiting: 1 + pulse, failed: 1.5 }[n.state];
+      n.glow += (want - n.glow) * Math.min(1, dt * 6);
+      const hue = n.state === "waiting" ? AMBER : n.state === "failed" ? ROSE : n.color;
+      n.core.material.color.copy(hue).multiplyScalar(n.glow);
+      n.shell.material.color.copy(hue);
+      n.shell.material.opacity = n.state === "idle" ? .12 : .35;
+      if (!reduced) {
+        const spin = n.state === "running" ? 2.4 : .25;
+        n.shell.rotation.x += dt * spin * .6;
+        n.shell.rotation.y += dt * spin;
+      }
+      const scale = (n.key === focusKey ? 1.6 : 1) * (n.state === "running" && !reduced ? 1 + pulse * .15 : 1);
+      n.group.scale.setScalar(n.group.scale.x + (scale - n.group.scale.x) * Math.min(1, dt * 8));
+      // the finale: on the recommendation, every agent falls into orbit around the decision
+      if (finale && shot === "report" && n.key !== "agent.decision") {
+        const a = (orbit++ / (nodes.size - 1)) * Math.PI * 2 + (reduced ? 0 : t * .5);
+        tmp.set(Math.cos(a) * 5.5, Math.sin(a) * 4, Math.sin(a * 2) * 1.2).add(decision);
+      } else tmp.copy(n.home);
+      if (n.state === "failed" && !reduced) tmp.add(V([(Math.random() - .5) * .15, (Math.random() - .5) * .15, 0]));
+      n.group.position.lerp(tmp, reduced ? 1 : 1 - Math.exp(-dt * 2));
+    });
+
+    // links and motes
+    pairs.forEach(([a, b], k) => {
+      const na = nodes.get(a), nb = nodes.get(b);
+      linkPos.set([...na.group.position.toArray(), ...nb.group.position.toArray()], k * 6);
+      linkCol.set([...na.core.material.color.toArray(), ...nb.core.material.color.toArray()].map(v => Math.min(v, 1) * .7), k * 6);
+    });
+    linkGeo.setDrawRange(0, pairs.length * 2);
+    linkGeo.attributes.position.needsUpdate = linkGeo.attributes.color.needsUpdate = true;
+    let m = 0;
+    if (!reduced) for (const [a, b] of pairs) {
+      if (!["running", "waiting"].includes(nodes.get(b).state)) continue;
+      const pa = nodes.get(a).group.position, pb = nodes.get(b).group.position;
+      for (let k = 0; k < 18 && m < MOTES; k++, m++) {
+        const f = (t * .35 + k / 18) % 1;
+        tmp.lerpVectors(pa, pb, f);
+        tmp.y += Math.sin(f * Math.PI) * .8;
+        motePos.set(tmp.toArray(), m * 3);
+      }
+    }
+    motePos.fill(9999, m * 3);
+    moteGeo.attributes.position.needsUpdate = true;
+
+    // labels follow their agents on screen
+    const w = innerWidth, h = innerHeight;
+    nodes.forEach((n) => {
+      tmp.copy(n.group.position).project(camera);
+      const visible = tmp.z < 1 && Math.abs(tmp.x) < 1.2 && Math.abs(tmp.y) < 1.2;
+      n.label.style.visibility = visible ? "visible" : "hidden";
+      if (visible) n.label.style.transform = `translate(${((tmp.x + 1) / 2 * w).toFixed(1)}px, ${((1 - tmp.y) / 2 * h + 26).toFixed(1)}px) translateX(-50%)`;
+    });
+
+    composer.render();
+  });
+}
 </script>
 </body>
 </html>
