@@ -18,10 +18,11 @@ from sqlalchemy.engine import make_url
 
 from app.agents import ask_llm, extract_requirements, prompt
 from app.config import settings
+from app.constraints import constrain_requirements, explicit_budget
 from app.db import Plan as SavedPlan, Run, SessionLocal, Step
 from app.runs import append_event, transition
 from app.schemas import Plan, Requirements, RunStatus
-from app.tools import TOOLS, Call, Tool, active_tools
+from app.tools import TOOLS, Call, Tool, NonRetryableToolError, active_tools
 
 # ponytail: a failing tool is retried in-process with a short backoff; a longer outage fails the run.
 # Move to durable scheduled retries if real external tools need them.
@@ -57,6 +58,25 @@ def call_llm(goal: str, tools: dict[str, Tool], requirements: Requirements) -> P
     return ask_llm(Plan, pre, f"Goal:\n{goal}\n\nRequirements (from the requirement agent):\n"
                               f"{requirements.model_dump_json(exclude={'criteria', 'criteria_error'})}\n\n"
                               f"{prompt('planner_post')}")
+
+
+def constrain_plan(plan: Plan, requirements: Requirements) -> Plan:
+    """Keep saved plan descriptions consistent with the authoritative constraints."""
+    plan = plan.model_copy(deep=True)
+    if not requirements.email_allowed and any(s.tool == "notify.email" for s in plan.steps):
+        plan.steps = [s for s in plan.steps if s.tool != "notify.email"]
+        plan.summary = "Research, compare and recommend products here."
+    if requirements.budget_inr is not None and plan.steps:
+        cap = f"₹{requirements.budget_inr:,}"
+        plan.summary = f"Compare {requirements.category or 'products'} within the budget of {cap}."
+        for step in plan.steps:
+            try:
+                stated = explicit_budget(step.purpose)
+            except ValueError:
+                stated = -1  # conflicting amounts in model prose are also replaced
+            if stated is not None and stated != requirements.budget_inr:
+                step.purpose = f"{step.tool}: use the shopper's budget of {cap}."
+    return plan
 
 
 def validate(plan: Plan, tools: dict[str, Tool] = TOOLS) -> list[str]:
@@ -114,9 +134,11 @@ def planner(state: State, config: RunnableConfig) -> State:
 
     # The model call runs without a database transaction or row lock.
     try:
-        requirements = extract_requirements(goal)
+        requirements = constrain_requirements(goal, extract_requirements(goal))
         tools = active_tools()
-        plan = call_llm(goal, tools, requirements)
+        if not requirements.email_allowed:
+            tools.pop("notify.email", None)
+        plan = constrain_plan(call_llm(goal, tools, requirements), requirements)
         errors = validate(plan, tools)
     except Exception as exc:
         errors = [f"{type(exc).__name__}: {exc}"[:1000]]
@@ -206,6 +228,17 @@ def dispatch(state: State, config: RunnableConfig) -> State:
             return {"status": run.status}
         step_id, arguments, tool_input = step.id, step.arguments, step_input(db, step)
         requirements = plan_requirements(db, step)
+        try:
+            requirements = constrain_requirements(run.goal, Requirements.model_validate(requirements or {
+                "category": "", "budget_inr": None, "uses": [], "must_haves": []})).model_dump()
+            if step.tool == "notify.email" and not requirements["email_allowed"]:
+                raise NonRetryableToolError("Email is disabled by the shopper's request")
+        except ValueError as exc:
+            step.status, step.error = "FAILED", str(exc)
+            transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
+                       event_type="EXECUTION_FAILED", actor="worker", error=str(exc), commit=False)
+            db.commit()
+            return {"status": run.status}
         if tool.requires_approval and step.status == "PENDING":
             step.status = "AWAITING_APPROVAL"
             transition(db, run_id, RunStatus.AWAITING_APPROVAL, expected_version=run.state_version,
@@ -228,7 +261,8 @@ def dispatch(state: State, config: RunnableConfig) -> State:
                                                                          requirements=requirements)))
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"[:500]
-            status = record_step(run_id, step_id, owner, attempt, error=error)["status"]
+            status = record_step(run_id, step_id, owner, attempt, error=error,
+                                 terminal=isinstance(exc, NonRetryableToolError))["status"]
             if status != RunStatus.EXECUTING:
                 return {"status": status}
             time.sleep(RETRY_DELAY_SECONDS * attempt)
@@ -237,7 +271,7 @@ def dispatch(state: State, config: RunnableConfig) -> State:
 
 
 def record_step(run_id: uuid.UUID, step_id: uuid.UUID, owner: str, attempt: int,
-                result: dict | None = None, error: str | None = None) -> State:
+                result: dict | None = None, error: str | None = None, terminal: bool = False) -> State:
     """Saves one attempt. Success completes the step; the last failed attempt fails the step and the run."""
     with SessionLocal() as db:
         run = db.execute(select(Run).where(Run.id == run_id).with_for_update()).scalar_one()
@@ -253,7 +287,7 @@ def record_step(run_id: uuid.UUID, step_id: uuid.UUID, owner: str, attempt: int,
         else:
             step.error = error
             append_event(db, run_id, "STEP_FAILED", "worker", {"step_id": str(step_id), "attempt": attempt, "error": error})
-            if attempt == MAX_ATTEMPTS:
+            if terminal or attempt == MAX_ATTEMPTS:
                 step.status = "FAILED"
                 transition(db, run_id, RunStatus.EXECUTION_FAILED, expected_version=run.state_version,
                            event_type="EXECUTION_FAILED", actor="worker", error=error, commit=False)

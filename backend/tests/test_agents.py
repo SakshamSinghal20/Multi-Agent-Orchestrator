@@ -68,6 +68,14 @@ def test_non_shopping_request_searches_nothing(monkeypatch):
     assert agents.extract_requirements("Book me a flight to Goa").criteria == []
 
 
+def test_literal_budget_overrides_a_model_that_invents_a_lakh(monkeypatch):
+    monkeypatch.setattr(agents, "ask_llm", lambda *a: LAPTOP)
+    monkeypatch.setattr(web, "search", lambda query, n: [])
+    requirements = agents.extract_requirements("Find a gaming laptop under INR 1 in India. Do not email.")
+    assert requirements.budget_inr == 1
+
+
+
 # --- agent.research and agent.price: no LLM, only the stores ---
 
 def offer(name, price, store="amazon", rating=None, count=None, url=None):

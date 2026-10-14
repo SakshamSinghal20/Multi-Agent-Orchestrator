@@ -98,3 +98,4 @@ class Notification(Base):
     body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     sent_at: Mapped[datetime | None]
+    attempted_at: Mapped[datetime | None]  # durable reservation before SMTP; no automatic resend after this point

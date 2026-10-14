@@ -260,6 +260,130 @@ def test_planning_error_is_persisted(db, monkeypatch):
     assert db.scalar(select(func.count()).select_from(Plan).where(Plan.run_id == run_id)) == 0
 
 
+def test_no_email_goal_finishes_at_the_decision_even_if_model_adds_email(db):
+    run_id = make_run(GOAL + ". Compare here and do not email.")
+    Worker().tick(run_id)
+    saved = api.get(f"/api/v1/runs/{run_id}/plan").json()
+    assert saved["steps"][-1]["tool"] == "agent.decision"
+    decide(run_id, "confirm")
+    Worker().tick(run_id)
+    assert run_json(run_id)["status"] == "COMPLETED"
+    assert len(FakeSMTP.sent) == emails(db, run_id) == 0
+
+
+def test_smtp_acceptance_with_lost_ack_is_not_sent_again(db, monkeypatch):
+    class AcceptedThenLost(FakeSMTP):
+        def send_message(self, message):
+            super().send_message(message)
+            raise TimeoutError("SMTP reply lost after acceptance")
+    monkeypatch.setattr(tools_module.smtplib, "SMTP", AcceptedThenLost)
+    worker, run_id = run_to_approval()
+    decide(run_id, "approve")
+    worker.tick(run_id)
+    send = steps(db, run_id)[-1]
+    assert len(FakeSMTP.sent) == 1
+    assert (send.status, send.attempts) == ("FAILED", 1)
+    assert "delivery is uncertain" in run_json(run_id)["error"].lower()
+    # A fresh tool invocation after a restart must also refuse to resend.
+    with pytest.raises(RuntimeError, match="(?i)delivery is uncertain"):
+        TOOLS["notify.email"].fn(EmailArgs(subject="retry"), Call(
+            run_id=run_id, step_id=send.id, input={"agent.decision": steps(db, run_id)[-2].result}))
+    assert len(FakeSMTP.sent) == 1
+
+
+def test_literal_one_rupee_budget_never_executes_an_over_budget_recommendation(db):
+    run_id = make_run("Find headphones under INR 1. Do not email.")
+    Worker().tick(run_id)
+    saved = api.get(f"/api/v1/runs/{run_id}/plan").json()
+    assert saved["requirements"]["budget_inr"] == 1
+    assert all(s["tool"] != "notify.email" for s in saved["steps"])
+    decide(run_id, "confirm")
+    Worker().tick(run_id)
+    assert run_json(run_id)["status"] == "EXECUTION_FAILED"
+    assert "budget of ₹1" in run_json(run_id)["error"]
+    assert steps(db, run_id)[0].result is None and not FakeSMTP.sent
+
+
+def test_smtp_connection_failure_before_delivery_can_retry(db, monkeypatch):
+    calls = 0
+    def connect(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ConnectionError("mail server temporarily down")
+        return FakeSMTP(*args, **kwargs)
+    monkeypatch.setattr(tools_module.smtplib, "SMTP", connect)
+    worker, run_id = run_to_approval()
+    decide(run_id, "approve")
+    worker.tick(run_id)
+    assert run_json(run_id)["status"] == "COMPLETED"
+    assert steps(db, run_id)[-1].attempts == 2 and len(FakeSMTP.sent) == 1
+
+
+def test_smtp_quit_failure_after_acceptance_does_not_duplicate(db, monkeypatch):
+    class LostQuit(FakeSMTP):
+        def __exit__(self, *exc):
+            raise TimeoutError("QUIT reply lost")
+    monkeypatch.setattr(tools_module.smtplib, "SMTP", LostQuit)
+    worker, run_id = run_to_approval()
+    decide(run_id, "approve")
+    worker.tick(run_id)
+    assert run_json(run_id)["status"] == "COMPLETED"
+    assert steps(db, run_id)[-1].attempts == 2 and len(FakeSMTP.sent) == 1
+
+
+def test_crash_after_reservation_requires_reconciliation_instead_of_resend(db, monkeypatch):
+    class CrashBeforeSend(FakeSMTP):
+        def send_message(self, message):
+            raise KeyboardInterrupt("Simulated process crash after reservation")
+    monkeypatch.setattr(tools_module.smtplib, "SMTP", CrashBeforeSend)
+    _, run_id = run_to_approval()
+    send = steps(db, run_id)[-1]
+    call = Call(run_id=run_id, step_id=send.id, input={"agent.decision": steps(db, run_id)[-2].result})
+    with pytest.raises(KeyboardInterrupt):
+        TOOLS["notify.email"].fn(EmailArgs(subject="Reserved delivery"), call)
+    monkeypatch.setattr(tools_module.smtplib, "SMTP", FakeSMTP)
+    with pytest.raises(tools_module.DeliveryUncertain, match="delivery is uncertain"):
+        TOOLS["notify.email"].fn(EmailArgs(subject="After restart"), call)
+    assert not FakeSMTP.sent and emails(db, run_id) == 0
+
+
+def test_competing_email_calls_reserve_only_one_delivery(db, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    barrier = Barrier(2)
+    class Simultaneous(FakeSMTP):
+        def __enter__(self):
+            barrier.wait(timeout=10)
+            return self
+    monkeypatch.setattr(tools_module.smtplib, "SMTP", Simultaneous)
+    _, run_id = run_to_approval()
+    send = steps(db, run_id)[-1]
+    call = Call(run_id=run_id, step_id=send.id, input={"agent.decision": steps(db, run_id)[-2].result})
+    def deliver():
+        try:
+            return TOOLS["notify.email"].fn(EmailArgs(subject="Concurrent send"), call)
+        except tools_module.DeliveryUncertain:
+            return None
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: deliver(), range(2)))
+    assert any(results) and len(FakeSMTP.sent) == emails(db, run_id) == 1
+
+
+def test_old_email_plan_is_blocked_by_current_goal_before_approval(db):
+    run_id = make_run()
+    Worker().tick(run_id)
+    # Simulate a plan saved by the older planner for a goal that opted out.
+    run = db.get(Run, run_id)
+    run.goal = "Compare these headphones here. Do not email."
+    db.commit()
+    decide(run_id, "confirm")
+    Worker().tick(run_id)
+    assert run_json(run_id)["status"] == "EXECUTION_FAILED"
+    assert "Email is disabled" in run_json(run_id)["error"]
+    assert steps(db, run_id)[-1].status == "FAILED" and not FakeSMTP.sent
+
+
 def test_expired_lease_is_reclaimed(db):
     run_id = make_run()
     first = Worker("first")

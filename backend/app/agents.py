@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app import web
 from app.config import settings
+from app.constraints import constrain_requirements
 from app.schemas import Criterion, Needs, Requirements
 from app.stores import short_name
 
@@ -54,7 +55,7 @@ class Criteria(BaseModel):
 def extract_requirements(goal: str) -> Requirements:
     """Reads the request, then fetches buying guides for that kind of product and turns them into criteria.
     If the web is unreachable the team still runs, without criteria, and the operator sees why."""
-    needs = ask_llm(Needs, prompt("requirements"), f"Request:\n{goal}")
+    needs = constrain_requirements(goal, Requirements(**ask_llm(Needs, prompt("requirements"), f"Request:\n{goal}").model_dump()))
     if not needs.category:
         return Requirements(**needs.model_dump())
     try:
@@ -65,10 +66,10 @@ def extract_requirements(goal: str) -> Requirements:
                         + "\n\n".join(f"Guide {url}:\n{text}" for url, text in guides.items())).criteria
         # Only criteria that cite one of the guides; anything else the model made up.
         criteria = [c for c in found if c.source_url in guides]
-        return Requirements(**needs.model_dump(), criteria=criteria,
-                            criteria_error=None if criteria else "the guides gave no usable criteria")
+        return needs.model_copy(update={"criteria": criteria,
+                                       "criteria_error": None if criteria else "the guides gave no usable criteria"})
     except Exception as exc:
-        return Requirements(**needs.model_dump(), criteria_error=f"{type(exc).__name__}: {exc}"[:300])
+        return needs.model_copy(update={"criteria_error": f"{type(exc).__name__}: {exc}"[:300]})
 
 
 def buying_guides(needs: Needs) -> dict[str, str]:

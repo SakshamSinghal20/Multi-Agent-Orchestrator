@@ -15,7 +15,16 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app import agents, stores
 from app.config import settings
-from app.db import Notification, SessionLocal, ToolRegistry
+from app.constraints import email_allowed
+from app.db import Notification, Run, SessionLocal, ToolRegistry
+
+
+class NonRetryableToolError(ValueError):
+    """Repeating this operation cannot safely recover it."""
+
+
+class DeliveryUncertain(NonRetryableToolError, RuntimeError):
+    """SMTP may have accepted the message. An operator must reconcile delivery."""
 
 
 @dataclass(frozen=True)
@@ -250,27 +259,49 @@ def email_body(decision: agents.DecisionResult, requirements: dict | None) -> st
 
 
 def send_email(args: EmailArgs, call: Call) -> EmailResult:
-    """One email per step: a row keyed by the step is written first and marked sent once SMTP accepts the email, so a
-    retry after that sends nothing. Only a crash between SMTP accepting it and the mark can send it twice."""
+    """Reserve once before SMTP sends. Uncertain delivery never triggers an automatic resend.
+
+    Connection/authentication failures before the reservation are safe to retry. SMTP cannot
+    guarantee exactly-once delivery; a crash after reservation may leave an unsent message.
+    """
     decision = agents.DecisionResult.model_validate(call.input["agent.decision"])
     to, body = settings.notify_email, email_body(decision, call.requirements)
+    uncertain = "Email delivery is uncertain; automatic resend disabled. Check the SMTP inbox/logs before sending again."
     with SessionLocal() as db:
+        run = db.get(Run, call.run_id)
+        if (call.requirements or {}).get("email_allowed") is False or (run and not email_allowed(run.goal)):
+            raise NonRetryableToolError("Email is disabled by the shopper's request")
         db.execute(insert(Notification)
                    .values(step_id=call.step_id, run_id=call.run_id, to_address=to, subject=args.subject, body=body)
                    .on_conflict_do_nothing(index_elements=["step_id"]))
         db.commit()
         notification = db.execute(select(Notification).where(Notification.step_id == call.step_id)).scalar_one()
         if notification.sent_at is None:
+            if notification.attempted_at is not None:
+                raise DeliveryUncertain(uncertain)
             message = EmailMessage()
             message["From"], message["To"], message["Subject"] = settings.smtp_from, notification.to_address, notification.subject
+            message["Message-ID"] = f"<{call.step_id}@orchestrator.local>"
             message.set_content(notification.body)
             with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30) as smtp:
                 if settings.smtp_user:
                     smtp.starttls()
                     smtp.login(settings.smtp_user, settings.smtp_password)
-                smtp.send_message(message)
-            notification.sent_at = func.now()
-            db.commit()
+                # Serialize competing workers, then commit the reservation before any message data.
+                notification = db.execute(select(Notification).where(Notification.step_id == call.step_id)
+                                          .with_for_update().execution_options(populate_existing=True)).scalar_one()
+                if notification.sent_at is None:
+                    if notification.attempted_at is not None:
+                        raise DeliveryUncertain(uncertain)
+                    notification.attempted_at = func.now()
+                    db.commit()
+                    try:
+                        smtp.send_message(message)
+                        notification.sent_at = func.now()
+                        db.commit()  # persist acceptance before SMTP.__exit__ can lose the QUIT reply
+                    except Exception as exc:
+                        db.rollback()
+                        raise DeliveryUncertain(uncertain) from exc
     return EmailResult(to=notification.to_address, subject=notification.subject, pick=decision.pick.name)
 
 

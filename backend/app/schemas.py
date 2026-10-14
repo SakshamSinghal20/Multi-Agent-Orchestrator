@@ -77,6 +77,7 @@ class Criterion(BaseModel):
 
 
 class Requirements(Needs):
+    email_allowed: bool = True  # from explicit goal constraints, not the LLM
     criteria: list[Criterion] = []  # what matters for this kind of product, from buying guides fetched from the web
     criteria_error: str | None = None  # why there are no criteria, if fetching them failed
 

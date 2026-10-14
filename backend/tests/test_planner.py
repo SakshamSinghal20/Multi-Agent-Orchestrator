@@ -1,8 +1,8 @@
 from dataclasses import replace
 
-from app.graph import validate
+from app.graph import constrain_plan, validate
 from app.tools import TOOLS
-from app.schemas import Plan
+from app.schemas import Plan, Requirements
 
 RESEARCH = {"tool": "agent.research", "args": {"query": "gaming laptop"}}
 PRICE = {"tool": "agent.price", "args": {}}
@@ -24,6 +24,23 @@ def plan(*steps, summary="Test plan"):
 
 def test_valid_plan_has_no_errors():
     assert validate(plan(*TEAM, EMAIL)) == []
+
+
+def test_plan_prose_cannot_relax_the_budget_and_opt_out_removes_email():
+    original = plan(*TEAM, EMAIL, summary="Search laptops under INR 1000 and email the result")
+    original.steps[0].purpose = "Shortlist laptops under INR 1000"
+    req = Requirements(category="laptop", budget_inr=1, uses=[], must_haves=[], email_allowed=False)
+    saved = constrain_plan(original, req)
+    assert "₹1.0" in saved.summary and "1000" not in saved.summary
+    assert "₹1.0" in saved.steps[0].purpose and "1000" not in saved.steps[0].purpose
+    assert saved.steps[-1].tool == "agent.decision"
+    assert original.steps[-1].tool == "notify.email"  # don't mutate the model response
+
+
+def test_budget_does_not_erase_an_unsupported_plan_explanation():
+    req = Requirements(category="", budget_inr=3000, uses=[], must_haves=[])
+    unsupported = plan(summary="No tool can book flights")
+    assert constrain_plan(unsupported, req).summary == unsupported.summary
 
 
 def test_empty_plan_explains_why():
