@@ -195,6 +195,7 @@ class Spec(BaseModel):
     criterion: str
     value: str  # "unknown" when no source gives it
     source_url: str
+    evidence_quote: str = ""
 
 
 class FoundSpecs(BaseModel):
@@ -210,6 +211,28 @@ class SpecsResult(BaseModel):
     products: list[ProductSpecs]
 
 
+def supported_spec(spec: Spec, sources: dict[str, str]) -> Spec | None:
+    if spec.source_url not in sources or not spec.value.strip(" .") or spec.value.strip().lower() == "unknown":
+        return None
+    normalize = lambda text: " ".join(text.casefold().strip(" .").split())
+    source = sources[spec.source_url]
+    evidence = spec.evidence_quote or spec.value
+    if normalize(evidence) not in normalize(source) or normalize(spec.value) not in normalize(evidence):
+        return None
+    if re.search(r"battery|endurance|playtime|playback", spec.criterion, re.I):
+        # Hours gained from a short charge aren't hours from a full battery. Inspect
+        # the matching source sentence even if the model dropped the charging qualifier.
+        sentences = re.split(r"[.!?\n;]+", source)
+        matching = [s.strip() for s in sentences if normalize(spec.value) in normalize(s)]
+        full = [s for s in matching if not re.search(
+            r"(?:quick|fast|rapid)[ -]?charg|\d+\s*[- ]?min(?:ute)?s?\b|(?:from|after|with)\s+(?:a\s+)?charge", s, re.I)]
+        if not full:
+            return None
+        # Keep ANC/usage conditions in the evidence that downstream comparisons see.
+        return spec.model_copy(update={"value": full[0][:250], "evidence_quote": full[0]})
+    return spec.model_copy(update={"evidence_quote": evidence})
+
+
 def specs(args: SpecsArgs, call: "Call") -> SpecsResult:
     wanted = [c["name"] for c in (call.requirements or {}).get("criteria", [])] or ["Main specifications"]
     focus = [w for name in wanted for w in re.findall(r"[A-Za-z]{3,}", name)]
@@ -222,7 +245,7 @@ def specs(args: SpecsArgs, call: "Call") -> SpecsResult:
         found = ask_llm(FoundSpecs, prompt("specs"), f"Product:\n{product['name']}\n\nCriteria:\n"
                         + "\n".join(f"- {name}" for name in wanted) + f"\n\n{sources_text(sources)}").specs
         # Only values that cite one of the sources above; anything else the model made up.
-        cited = {s.criterion.lower(): s for s in found if s.source_url in sources and s.value.strip().lower() != "unknown"}
+        cited = {s.criterion.lower(): supported for s in found if (supported := supported_spec(s, sources)) is not None}
         products.append(ProductSpecs(name=product["name"], specs=[
             cited.get(name.lower()) or Spec(criterion=name, value="unknown", source_url="") for name in wanted]))
     return SpecsResult(products=products)
