@@ -25,11 +25,28 @@ def search(query: str, n: int = 5) -> list[dict]:
         if attempt:
             time.sleep(RETRY_SECONDS)
         response = httpx.get(f"{settings.searxng_url}/search", timeout=30,
-                             params={"q": query, "format": "json", "language": "en-IN"})
+                             params={"q": query, "format": "json", "language": "en-IN", "safesearch": 2})
         response.raise_for_status()
         if results := response.json()["results"]:
             return [{"title": r.get("title", ""), "url": r["url"], "snippet": r.get("content", "")} for r in results[:n]]
     return []
+
+
+def relevant_result(result: dict, subject: str) -> bool:
+    """Require subject evidence in the search title/snippet before fetching or citing it.
+
+    This conservative lexical check may miss relevant pages; missing evidence is preferable
+    to handing the agents unrelated search results. It is not a content safety classifier.
+    """
+    def tokens(text):
+        text = re.sub(r"(?<=[a-z0-9])[-/](?=[a-z0-9])", "", text.lower())
+        return {w[:-1] if w.endswith("s") and len(w) > 3 else w
+                for w in re.findall(r"[a-z0-9]+", text) if len(w) > 1}
+    wanted = tokens(subject) - {"for", "and", "the", "with", "how", "to", "choose", "buying", "guide", "review", "specification"}
+    evidence = tokens(result.get("title", "") + " " + result.get("snippet", ""))
+    # Model numbers must match, not just a popular brand on an unrelated homepage.
+    models = {w for w in wanted if any(c.isdigit() for c in w)}
+    return bool(wanted) and models <= evidence and len(wanted & evidence) >= max(1, (2 * len(wanted) + 2) // 3)
 
 
 def visible_text(html: str) -> str:

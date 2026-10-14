@@ -99,10 +99,14 @@ A decision must carry the run's current `state_version`. A stale version, or a d
 - `audit_events`: the append-only history, including every decision (`PLAN_CONFIRMED`, `STEP_APPROVED`, ...) and the full plan JSON in `PLAN_SAVED`. A database trigger refuses UPDATE, DELETE and TRUNCATE.
 - `plans`: one row per (run, version), with the summary, the model that wrote it, and the requirements and criteria. `steps`: each plan's steps (`step_key`, `depends_on`, tool, arguments) and their execution state (status, result, error, attempts).
 - `tool_registry`: the tools from `backend/app/tools.py`, plus the `active` switch.
-- `notifications`: each email `notify.email` sent, unique per step; `sent_at` is set once the SMTP server accepted it.
+- `notifications`: one email record per step. `attempted_at` reserves delivery before SMTP sends; `sent_at` records acceptance. A timeout or worker crash after reservation leaves delivery uncertain and fails the step without resending. Check the recipient inbox and SMTP logs before manually sending again. Connection/authentication failures before reservation can retry. This trades automatic recovery for avoiding duplicate delivery; SMTP cannot guarantee exactly-once delivery.
 - LangGraph's checkpoint tables record where each run's graph paused; the worker creates them at startup.
 
 Schema changes go through a new Alembic migration in `backend/migrations/versions/`. To browse the data (TablePlus, psql, ...): host `127.0.0.1`, port **5433**, user `orchestrator`, password `local-dev-only`, database `orchestrator`.
+
+Explicit numeric INR budgets override model output: `INR 1` stays ₹1, and `35k`, `₹1 lakh`, `Rs. 1,00,000` and `3 thousand rupees` are supported. Conflicting amounts or unsupported worded budgets fail planning and ask for a numeric budget. Without a stated amount, the model cannot invent a spending limit. An explicit “do not email” or “without email” request ends the plan at the recommendation and also blocks email from older saved plans.
+
+Web evidence must match the category or product in its search title/snippet before the agents fetch or cite it. Searches use strict safe search. The relevance check may discard useful sources whose snippets omit the product; when evidence is missing, the agents report unknowns rather than use unrelated results. It is not a content safety classifier.
 
 ## Test
 

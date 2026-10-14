@@ -77,6 +77,8 @@ def buying_guides(needs: Needs) -> dict[str, str]:
     query = f"how to choose {needs.category}" + (f" for {' and '.join(needs.uses)}" if needs.uses else "") + " buying guide"
     guides = {}
     for result in web.search(query, n=8):
+        if not web.relevant_result(result, needs.category):
+            continue
         if len(guides) == GUIDES:
             break
         try:
@@ -101,16 +103,22 @@ def read_page(url: str, focus: list[str], limit: int = 3000) -> str:
         return ""
 
 
-def search_snippets(query: str, n: int = 4) -> dict[str, str]:
+def search_snippets(query: str, n: int = 4, subject: str = "") -> dict[str, str]:
     """{url: "title: snippet"} of the top results, or nothing if the search fails."""
     try:
-        return {r["url"]: f"{r['title']}: {r['snippet']}" for r in web.search(query, n=n)}
+        relevant = [r for r in web.search(query, n=max(n, 8)) if web.relevant_result(r, subject or query)]
+        return {r["url"]: f"{r['title']}: {r['snippet']}" for r in relevant[:n]}
     except Exception:
         return {}
 
 
 def sources_text(sources: dict[str, str]) -> str:
     return "\n\n".join(f"Source {url}:\n{text}" for url, text in sources.items())
+
+
+def source_subject(product: dict, call: "Call") -> str:
+    # A brand/series can name different products (e.g. a mixer and a stove).
+    return f"{short_name(product['name'])} {(call.requirements or {}).get('category', '')}".strip()
 
 
 # --- agent.specs: each candidate's value for every criterion ---
@@ -144,7 +152,8 @@ def specs(args: SpecsArgs, call: "Call") -> SpecsResult:
     products = []
     for product in shortlist(call):
         sources = {product["url"]: f"Store listing: {product['name']}\n{read_page(product['url'], focus)}"}
-        sources |= {url: text for url, text in search_snippets(f"{short_name(product['name'])} specifications").items()
+        sources |= {url: text for url, text in search_snippets(f"{short_name(product['name'])} specifications",
+                                                            subject=source_subject(product, call)).items()
                     if url not in sources}
         found = ask_llm(FoundSpecs, prompt("specs"), f"Product:\n{product['name']}\n\nCriteria:\n"
                         + "\n".join(f"- {name}" for name in wanted) + f"\n\n{sources_text(sources)}").specs
@@ -196,7 +205,7 @@ def review(args: ReviewArgs, call: "Call") -> ReviewResult:
         sources = {}
         if mentions_reviews(page := read_page(product["url"], REVIEW_FOCUS)):  # Flipkart's page has no reviews
             sources[product["url"]] = page
-        found = search_snippets(f"{short_name(product['name'])} review", n=5)
+        found = search_snippets(f"{short_name(product['name'])} review", n=5, subject=source_subject(product, call))
         # The top two results in full, not just their snippets: review articles, or a store's own review pages.
         for url in [url for url in found if url not in sources][:2]:
             if mentions_reviews(text := read_page(url, focus=[], limit=2000)):

@@ -19,6 +19,7 @@ def test_search_reads_searxng_json_and_asks_again_when_empty(monkeypatch):
     asked = []
 
     def get(url, params, timeout):
+        assert params["safesearch"] == 2
         asked.append(params["q"])
         return httpx.Response(200, json=answers.pop(0), request=httpx.Request("GET", url))
 
@@ -43,7 +44,9 @@ def fake_team(monkeypatch):
         return LAPTOP if schema is Needs else agents.Criteria(criteria=criteria)
 
     monkeypatch.setattr(agents, "ask_llm", ask_llm)
-    monkeypatch.setattr(web, "search", lambda query, n: [{"url": "https://short.example"}, {"url": GUIDE}])
+    monkeypatch.setattr(web, "search", lambda query, n: [
+        {"url": "https://short.example", "title": "Laptop guide", "snippet": ""},
+        {"url": GUIDE, "title": "Laptop buying guide", "snippet": ""}])
     monkeypatch.setattr(web, "page_text", lambda url: "x" * (1000 if url == GUIDE else 100))
 
 
@@ -74,6 +77,29 @@ def test_literal_budget_overrides_a_model_that_invents_a_lakh(monkeypatch):
     requirements = agents.extract_requirements("Find a gaming laptop under INR 1 in India. Do not email.")
     assert requirements.budget_inr == 1
 
+
+def test_buying_guides_skip_unrelated_search_results_before_fetching(monkeypatch):
+    unrelated = "https://unrelated.example/"
+    monkeypatch.setattr(web, "search", lambda query, n: [
+        {"url": unrelated, "title": "Unrelated entertainment homepage", "snippet": "Welcome"},
+        {"url": GUIDE, "title": "How to choose a laptop", "snippet": "Laptop buying guide"},
+    ])
+    fetched = []
+    def page(url):
+        fetched.append(url)
+        return "Laptop buying advice " * 50
+    monkeypatch.setattr(web, "page_text", page)
+    assert list(agents.buying_guides(LAPTOP)) == [GUIDE]
+    assert fetched == [GUIDE]
+
+
+def test_source_relevance_uses_the_category_and_exact_model():
+    mixer = {"title": "Butterfly Rapid 750W mixer grinder review", "snippet": ""}
+    stove = {"title": "Butterfly Rapid two burner gas stove review", "snippet": ""}
+    assert web.relevant_result(mixer, "Butterfly Rapid mixer grinder")
+    assert not web.relevant_result(stove, "Butterfly Rapid mixer grinder")
+    assert not web.relevant_result({"title": "Sony WH-1000XM4 headphones review", "snippet": ""},
+                                   "Sony WH-1000XM5 headphones")
 
 
 # --- agent.research and agent.price: no LLM, only the stores ---
@@ -205,6 +231,27 @@ def test_review_keeps_cited_points_and_the_store_rating(monkeypatch, web_for_one
     [product] = agents.review(agents.ReviewArgs(), web_for_one_product).products
     assert (product.rating, product.rating_count) == (4.0, 371)
     assert [p.point for p in product.pros] == ["Good value"] and [p.point for p in product.cons] == ["Runs hot"]
+
+
+def test_review_and_specs_exclude_unrelated_snippets_and_fetches(monkeypatch, web_for_one_product):
+    bad = "https://unrelated.example/"
+    wrong_model = "https://reviews.example/acer-other"
+    monkeypatch.setattr(web, "search", lambda query, n: [
+        {"url": bad, "title": "Entertainment homepage", "snippet": "Unrelated material"},
+        {"url": wrong_model, "title": "Acer XYZ review", "snippet": "Another model"},
+        {"url": SNIPPET, "title": "Acer ALG review and specifications", "snippet": "Runs hot"}])
+    fetched = []
+    def page(url, limit, focus):
+        fetched.append(url)
+        return "Acer ALG reviews: Customers say it is good value"
+    monkeypatch.setattr(web, "page_text", page)
+    def ask(schema, system, human):
+        assert bad not in human and wrong_model not in human and SNIPPET in human
+        return schema(specs=[]) if schema is agents.FoundSpecs else schema(pros=[], cons=[])
+    monkeypatch.setattr(agents, "ask_llm", ask)
+    agents.specs(agents.SpecsArgs(), web_for_one_product)
+    agents.review(agents.ReviewArgs(), web_for_one_product)
+    assert bad not in fetched and wrong_model not in fetched and SNIPPET in fetched
 
 
 def test_ask_llm_shows_a_reply_that_misses_the_schema_back_to_the_model(monkeypatch):
