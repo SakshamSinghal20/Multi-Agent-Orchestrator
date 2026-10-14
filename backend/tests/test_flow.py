@@ -71,8 +71,8 @@ def fakes(monkeypatch):
     monkeypatch.setattr(graph_module, "call_llm", plan)
     monkeypatch.setattr(graph_module, "RETRY_DELAY_SECONDS", 0)
     # Each store answers with its saved search page instead of the network.
-    monkeypatch.setattr(stores, "fetch_http", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text())
-    monkeypatch.setattr(stores, "fetch_browser", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text())
+    monkeypatch.setattr(stores, "fetch_http", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text(encoding="utf-8"))
+    monkeypatch.setattr(stores, "fetch_browser", lambda url: (FIXTURES / f"{store_of(url)}.html").read_text(encoding="utf-8"))
     monkeypatch.setattr(tools_module.smtplib, "SMTP", FakeSMTP)
     monkeypatch.setattr(agents, "ask_llm", fake_llm)
     # Specs and review read the web: nothing there.
