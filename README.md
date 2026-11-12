@@ -87,6 +87,7 @@ Open http://127.0.0.1:8000 and try: "I need a laptop for programming + gaming un
 | `POST /api/v1/runs` `{"goal": "..."}` | Creates a run (goal: 10–2000 chars) → 201, status `CREATED` |
 | `GET /api/v1/runs/{id}` | Current state and `state_version` of a run |
 | `GET /api/v1/runs/{id}/events?after_sequence=N` | The run's audit events after sequence N |
+| `GET /api/v1/runs/{id}/metrics` | Observed worker, model, search, fetching, cache and completed approval-wait measurements; unavailable legacy measurements stay null |
 | `GET /api/v1/runs/{id}/plan` | The current plan version with its steps, statuses and results |
 | `POST /api/v1/runs/{id}/decision` `{"decision", "expected_version"}` | `confirm`/`reject` at PLAN_READY, `approve`/`reject` at AWAITING_APPROVAL |
 | `GET /health` | Checks the database and the Ollama model |
@@ -135,3 +136,24 @@ The evaluation pack has 18 labeled goals. With the API and worker running, from 
 Use your configured Python environment if it has a different name. Reusing the output folder resumes saved run IDs. The default timeout is 30 minutes per case. Every bundled goal forbids email, and the runner never approves email or other side-effect pauses. JSON and Markdown summaries distinguish completed workflows, recommendations, constraint failures, expected abstentions and infrastructure failures. A CSV provides source claims for manual review; citation accuracy stays unmeasured until a reviewer supplies judgments. See [the evaluation guide](backend/evals/README.md) for metric definitions and limitations.
 
 Tests fake the LLM, search and retailers. Passing them does not establish live recommendation accuracy. Run the live evaluation pack and inspect its manual sample before reporting new quality or latency numbers.
+
+## Research performance and follow-up (Part 2)
+
+The worker now measures planning, each tool attempt, model calls (including schema repairs), model-slot waiting, search, retailer retrieval and page fetching. One `WORKER_METRICS` audit event stores a snapshot for each completed or failed owned worker invocation. Metrics writes do not change run status or approval versions. `/api/v1/runs/{id}/metrics` combines those snapshots and completed user approval waits. `worker_pickup_seconds` measures the observed delay from the run's last database update to a successful claim; crash recovery may include lease-expiry delay. Operation durations can overlap or nest, so adding them is not elapsed wall time.
+
+During an invocation, a 64-entry LRU cache reuses retailer searches for 60 seconds, SearXNG results for 120 seconds and page text for 300 seconds. Page text retained in the cache is bounded to 200,000 characters per page; each agent still receives its own focused excerpt. Cached findings keep their original observation/retrieval timestamp. Empty results and errors are not cached. Duplicate concurrent loads coalesce, and mutable values are copied before reuse. The cache ends with the invocation, so it is not a durable cross-worker or cross-user store. Saved Part 1 evidence remains available after restart.
+
+Independent retailer searches use at most three threads and return results in configured store order. A failing store still leaves the other results intact. Browser rendering is limited to one concurrent browser per process, and model invocations use a process-wide lock. Multiple worker processes can still compete for the same local model server; this change does not add model-serving capacity. A fresh price observation of the exact same listing replaces its older value, including price increases.
+
+After initial specification extraction, the team can investigate missing or conflicting properties. Explicit shopper requirements take priority. The worker shares a budget of at most two additional search calls and two model invocations (including repairs), starting a 60-second scheduling window when follow-up begins. It searches for official specifications, checks relevance before reading one result page per query, validates quotes using the existing evidence checks, and retains conflicting observations. Search wording alone does not establish a source as authoritative. The result records resolved, unknown, conflicting, failed or budget-exhausted outcomes.
+
+The follow-up deadline stops scheduling additional operations; an already-running network request retains its existing timeout. Extra model requests use the remaining follow-up time as their request timeout. The deadline is not a hard kill of an in-flight request. No source still means `unknown`. Extra research requires a worker invocation scope, so standalone extraction calls do not silently launch it.
+
+Save evaluations to a new output directory for each comparison:
+
+```powershell
+python -m app.evaluate --output eval-results/part-two
+python -m app.evaluate --report-only --output eval-results/part-two --baseline eval-results/baseline
+```
+
+Run these from `backend/` in the installed Python environment. Baseline comparisons require matching goals and expected labels; they separate terminal run time, worker time, user waits, cache counts, constraint adherence and mechanical evidence coverage. Missing old measurements remain null. The evaluator briefly drains final worker metrics after terminal state changes; incomplete snapshots do not produce worker speedup claims. This implementation has fixture-based verification, not a measured live-model speedup. Human citation accuracy remains a separate evaluation.

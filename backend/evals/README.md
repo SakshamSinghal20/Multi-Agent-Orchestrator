@@ -28,3 +28,17 @@ $env:TEST_DATABASE_URL='postgresql+psycopg://orchestrator:local-dev-only@127.0.0
 Summaries refresh after each case and on Ctrl+C. Completed recommendation cases are counted separately from compliant successful recommendation cases and individual choices. Subset invocations merge compatible saved case results from the current goal pack, preserving the aggregate summary; stale labels require a fresh output directory. Reports use sorted case IDs. Median terminal run wall time uses saved API created_at/updated_at, while cumulative polling seconds sum runner invocations. Zero denominators remain null. Case IDs must be unique safe filenames; timeouts must be positive and intervals nonnegative.
 
 Budget and model violation counts include every pick and runner-up and have explicit choices-checked denominators. Over-budget finite positive offers, invalid/missing prices, model mismatches and saved-requirement mismatches are reported separately. Zero checked choices means unmeasured; a zero violation count alone is not a passing rate.
+
+## Performance and saved-baseline comparison
+
+Persisted `WORKER_METRICS` events provide one snapshot per worker invocation, deduplicated by `session_id`. Reports sum operation calls, seconds, errors, and cache counters. Worker wall seconds sum invocation durations; nested/concurrent operation categories do not add up to wall time. Pickup delay is separate. Legacy metrics remain null, with measured-case counts exposing partial coverage.
+
+User wait seconds count completed plan-save to confirm/reject and approval-request to step-approve/reject intervals; open waits have no assumed duration. Terminal wall time includes operator waits, while worker wall time excludes them. Specs follow-up attempted/resolved counts and status totals come from `agent.specs` results rather than duplicate audit events. Resolution rate does not establish factual accuracy.
+
+Regenerate comparisons without live API calls:
+
+```powershell
+..\.venv-qa\Scripts\python.exe -m app.evaluate --report-only --output eval-results-after --baseline eval-results-before
+```
+
+`--baseline PATH` also works with a normal evaluation invocation and writes `comparison.json` and `comparison.md`. Matching requires case ID, goal, and every `expected_*` label to agree; missing or changed baseline cases are excluded explicitly. Per-case comparisons distinguish terminal wall time from worker wall/pickup/user wait times and include constraints, bound evidence coverage, and follow-up resolution. Relative improvement is a fraction, positive when improved, and null unless both values are measured and positive. Manual factual accuracy stays unmeasured; read human judgments separately with `--manual`. Existing manual samples and subset/resume merging remain intact. Reports make no live speedup claims without measured matching runs.
