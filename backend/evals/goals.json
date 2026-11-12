@@ -1,0 +1,157 @@
+[
+  {
+    "id": "laptop-student",
+    "category": "laptop",
+    "goal": "Find a laptop for college under INR 60000. Do not email.",
+    "expected_budget_inr": 60000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "laptop-developer",
+    "category": "laptop",
+    "goal": "Find a laptop for programming under INR 100000. Do not email.",
+    "expected_budget_inr": 100000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "laptop-named",
+    "category": "laptop",
+    "goal": "Research ASUS Vivobook 15 under INR 80000. Do not email.",
+    "expected_budget_inr": 80000,
+    "expected_models": [
+      "ASUS Vivobook 15"
+    ],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "phone-camera",
+    "category": "phone",
+    "goal": "Find a phone for photography under INR 40000. Do not email.",
+    "expected_budget_inr": 40000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "phone-battery",
+    "category": "phone",
+    "goal": "Find a phone with long battery life under INR 20000. Do not email.",
+    "expected_budget_inr": 20000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "phone-named",
+    "category": "phone",
+    "goal": "Research Samsung Galaxy S24 under INR 90000. Do not email.",
+    "expected_budget_inr": 90000,
+    "expected_models": [
+      "Samsung Galaxy S24"
+    ],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "headphone-commute",
+    "category": "headphone",
+    "goal": "Find headphones for commuting under INR 15000. Do not email.",
+    "expected_budget_inr": 15000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "headphone-calls",
+    "category": "headphone",
+    "goal": "Find headphones for work calls under INR 5000. Do not email.",
+    "expected_budget_inr": 5000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "headphone-named",
+    "category": "headphone",
+    "goal": "Research Sony WH-1000XM5 under INR 35000. Do not email.",
+    "expected_budget_inr": 35000,
+    "expected_models": [
+      "Sony WH-1000XM5"
+    ],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "mixer-daily",
+    "category": "mixer",
+    "goal": "Find a mixer grinder for daily Indian cooking under INR 5000. Do not email.",
+    "expected_budget_inr": 5000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "mixer-heavy",
+    "category": "mixer",
+    "goal": "Find a mixer grinder for heavy grinding under INR 10000. Do not email.",
+    "expected_budget_inr": 10000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "mixer-named",
+    "category": "mixer",
+    "goal": "Research Preethi Zodiac MG 218 under INR 12000. Do not email.",
+    "expected_budget_inr": 12000,
+    "expected_models": [
+      "Preethi Zodiac MG 218"
+    ],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "shoes-running",
+    "category": "shoes",
+    "goal": "Find running shoes under INR 6000. Do not email.",
+    "expected_budget_inr": 6000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "shoes-walking",
+    "category": "shoes",
+    "goal": "Find comfortable walking shoes under INR 3000. Do not email.",
+    "expected_budget_inr": 3000,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "shoes-named",
+    "category": "shoes",
+    "goal": "Research Nike Pegasus 41 running shoes under INR 15000. Do not email.",
+    "expected_budget_inr": 15000,
+    "expected_models": [
+      "Nike Pegasus 41"
+    ],
+    "expected_outcome": "recommendation"
+  },
+  {
+    "id": "laptop-impossible",
+    "category": "laptop",
+    "goal": "Find a new laptop under INR 1. Do not email.",
+    "expected_budget_inr": 1,
+    "expected_models": [],
+    "expected_outcome": "no_recommendation",
+    "expected_failure_pattern": "(?:no (?:eligible|qualifying|valid|matching|candidate|product)|(?:within|under|exceed|above|over).{0,40}budget|budget.{0,40}(?:no |too low|impossible|exceed|above))"
+  },
+  {
+    "id": "headphone-reject",
+    "category": "headphone",
+    "goal": "Find headphones under INR 10000. Do not email.",
+    "expected_budget_inr": 10000,
+    "expected_models": [],
+    "expected_outcome": "rejected"
+  },
+  {
+    "id": "phone-unbounded",
+    "category": "phone",
+    "goal": "Compare phones for everyday use; no budget limit. Do not email.",
+    "expected_budget_inr": null,
+    "expected_models": [],
+    "expected_outcome": "recommendation"
+  }
+]

@@ -478,3 +478,24 @@ def test_full_research_preserves_evidence_through_api_checkpoint_and_decision(mo
     assert decide(run_id, "approve").status_code == 200
     Worker().tick(run_id)
     assert run_json(run_id)["status"] == "COMPLETED"
+
+
+def test_evaluator_drives_real_api_and_worker_with_fixture_research(tmp_path):
+    from app.evaluate import run_case, export_reports
+
+    class LocalClient:
+        def post(self, *args, **kwargs):
+            return api.post(*args, **kwargs)
+
+        def get(self, path):
+            if path.count("/") == 4:
+                Worker().tick(uuid.UUID(path.rsplit("/", 1)[1]))
+            return api.get(path)
+
+    case = {"id": "fixture-headphones", "goal": "Find Sony WH-1000XM5 headphones under INR 35000. Do not email.",
+            "expected_budget_inr": 35000, "expected_models": ["Sony WH-1000XM5"], "expected_outcome": "recommendation"}
+    result = run_case(LocalClient(), case, tmp_path, timeout=20, interval=0)
+    assert result["outcome"] == "completed"
+    assert result["assessment"]["constraint_pass"] is True
+    assert not FakeSMTP.sent
+    assert export_reports([result], tmp_path)["workflow_completed"] == 1

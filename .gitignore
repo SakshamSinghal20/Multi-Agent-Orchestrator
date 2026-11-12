@@ -9,3 +9,5 @@ __pycache__/
 .gstack/
 .playwright-mcp/
 frontend/node_modules/
+/backend/eval-results/
+/eval-results/
