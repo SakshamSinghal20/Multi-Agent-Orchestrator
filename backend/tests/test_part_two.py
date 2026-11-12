@@ -62,6 +62,14 @@ def test_cached_source_timestamp_is_used_for_saved_evidence(monkeypatch):
     assert evidence.retrieved_at == at
 
 
+def test_metrics_endpoint_reports_legacy_absence_and_unknown_run():
+    from app.main import app
+    client = TestClient(app)
+    run_id = client.post("/api/v1/runs", json={"goal": "Find headphones. Do not email."}).json()["id"]
+    response = client.get(f"/api/v1/runs/{run_id}/metrics")
+    assert response.status_code == 200
+    assert response.json()["available"] is False
+    assert client.get(f"/api/v1/runs/{uuid.uuid4()}/metrics").status_code == 404
 
 
 def test_followup_retains_disagreement_instead_of_silently_replacing_sources(monkeypatch):

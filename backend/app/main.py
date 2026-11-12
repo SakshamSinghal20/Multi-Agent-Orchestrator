@@ -15,6 +15,7 @@ from app.config import settings
 from app.db import AuditEvent, Plan, Run, SessionLocal, Step, engine
 from app.runs import create_run, transition
 from app.schemas import DecisionIn, EventOut, PlanOut, RunCreate, RunOut, RunStatus
+from app.performance import summarize_events
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
@@ -127,6 +128,15 @@ def get_plan(run_id: uuid.UUID, db: Session = Depends(get_db)):
     if plan is None:
         raise HTTPException(status_code=404, detail="Plan is not ready")
     return plan
+
+
+@app.get("/api/v1/runs/{run_id}/metrics")
+def get_metrics(run_id: uuid.UUID, db: Session = Depends(get_db)):
+    run_or_404(db, run_id)
+    events = db.execute(select(AuditEvent).where(AuditEvent.run_id == run_id)
+                        .order_by(AuditEvent.sequence)).scalars().all()
+    return summarize_events([{"event_type": e.event_type, "payload": e.payload,
+                              "occurred_at": e.occurred_at.isoformat()} for e in events])
 
 
 def locked_run(db: Session, run_id: uuid.UUID) -> Run:

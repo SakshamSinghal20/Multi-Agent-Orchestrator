@@ -22,6 +22,7 @@ from app.constraints import constrain_requirements, explicit_budget
 from app.db import Plan as SavedPlan, Run, SessionLocal, Step
 from app.runs import append_event, transition
 from app.schemas import Plan, Requirements, RunStatus
+from app.runtime import measure
 from app.tools import TOOLS, Call, Tool, NonRetryableToolError, active_tools
 
 # ponytail: a failing tool is retried in-process with a short backoff; a longer outage fails the run.
@@ -134,12 +135,13 @@ def planner(state: State, config: RunnableConfig) -> State:
 
     # The model call runs without a database transaction or row lock.
     try:
-        requirements = constrain_requirements(goal, extract_requirements(goal))
-        tools = active_tools()
-        if not requirements.email_allowed:
-            tools.pop("notify.email", None)
-        plan = constrain_plan(call_llm(goal, tools, requirements), requirements)
-        errors = validate(plan, tools)
+        with measure("planning"):
+            requirements = constrain_requirements(goal, extract_requirements(goal))
+            tools = active_tools()
+            if not requirements.email_allowed:
+                tools.pop("notify.email", None)
+            plan = constrain_plan(call_llm(goal, tools, requirements), requirements)
+            errors = validate(plan, tools)
     except Exception as exc:
         errors = [f"{type(exc).__name__}: {exc}"[:1000]]
 
@@ -257,8 +259,9 @@ def dispatch(state: State, config: RunnableConfig) -> State:
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             args = tool.args_model.model_validate(arguments)
-            result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id, input=tool_input,
-                                                                         requirements=requirements)))
+            with measure(tool.name):
+                result = tool.result_model.model_validate(tool.fn(args, Call(run_id=run_id, step_id=step_id, input=tool_input,
+                                                                             requirements=requirements)))
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"[:500]
             status = record_step(run_id, step_id, owner, attempt, error=error,

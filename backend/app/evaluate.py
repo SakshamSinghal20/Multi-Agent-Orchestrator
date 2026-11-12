@@ -15,6 +15,7 @@ import httpx
 
 from app.constraints import model_matches
 from app.evidence import valid_evidence
+from app.performance import summarize_events
 
 TERMINAL = {'COMPLETED', 'REJECTED', 'PLANNING_FAILED', 'EXECUTION_FAILED', 'ABORTED'}
 
@@ -70,6 +71,43 @@ def assess(case, run, plan):
             'saved_requirement_mismatch_count': len(requirement_mismatches)}
 
 
+def drain_terminal_metrics(client, prefix, data, deadline):
+    """Allow the worker's finally block to persist its final invocation snapshot."""
+    terminal_events = {'RUN_COMPLETED', 'PLANNING_FAILED', 'EXECUTION_FAILED', 'ABORTED', 'PLAN_REJECTED', 'STEP_REJECTED'}
+    def complete(events):
+        final_index = max((i for i, event in enumerate(events) if event.get('event_type') in terminal_events), default=None)
+        if final_index is None:
+            return False
+        kind = events[final_index].get('event_type')
+        if kind in {'PLAN_REJECTED', 'STEP_REJECTED'}:
+            # An operator rejection schedules no new invocation. Its preceding
+            # planning/approval-pause invocation owns the final worker snapshot.
+            pause = 'PLAN_SAVED' if kind == 'PLAN_REJECTED' else 'APPROVAL_REQUESTED'
+            final_index = max((i for i, event in enumerate(events[:final_index])
+                               if event.get('event_type') == pause), default=-1)
+        return any(event.get('event_type') == 'WORKER_METRICS' for event in events[final_index + 1:])
+    events = data.get('events', [])
+    if not any(event.get('event_type') in terminal_events | {'WORKER_METRICS'} for event in events):
+        data['final_metrics_complete'] = None  # legacy or unknown instrumentation
+        return
+    data['final_metrics_complete'] = complete(events)
+    end = min(deadline, time.monotonic() + 1)
+    while not data['final_metrics_complete']:
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            response = client.get(prefix + '/events', timeout=remaining)
+            response.raise_for_status()
+            data['events'] = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            data['metrics_drain_error'] = str(exc)
+            break  # preserve the already determined terminal outcome
+        data['final_metrics_complete'] = complete(data['events'])
+        if not data['final_metrics_complete']:
+            time.sleep(min(.05, max(0, end - time.monotonic())))
+
+
 def run_case(client, case, output, timeout=1800, interval=2):
     validate_cases([case])
     if timeout <= 0 or interval < 0:
@@ -82,6 +120,8 @@ def run_case(client, case, output, timeout=1800, interval=2):
     data['case'] = case
     data.pop('assessment', None)
     data.pop('outcome', None)
+    data.pop('final_metrics_complete', None)
+    data.pop('metrics_drain_error', None)
     attempt = {'started_at': now()}
     data.setdefault('attempts', []).append(attempt)
     start = time.monotonic()
@@ -120,6 +160,7 @@ def run_case(client, case, output, timeout=1800, interval=2):
                     data['outcome'] = 'unverified_no_recommendation'
                 elif expected == 'recommendation' and status == 'COMPLETED' and not data['assessment']['recommendation_count']:
                     data['outcome'] = 'missing_recommendation'
+                drain_terminal_metrics(client, prefix, data, start + timeout)
                 break
             if status == 'AWAITING_APPROVAL':
                 data['outcome'] = 'blocked_approval'  # never approve email or any side effect
@@ -182,7 +223,7 @@ def summarize(results):
         run = result.get('run', {})
         if run.get('status') in TERMINAL and run.get('created_at') and run.get('updated_at'):
             durations.append((datetime.fromisoformat(run['updated_at'].replace('Z', '+00:00')) - datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))).total_seconds())
-    return {'cases': len(results), 'completed_recommendation_cases': sum(r.get('outcome') == 'completed' for r in results),
+    return {**performance_summary(results), 'cases': len(results), 'completed_recommendation_cases': sum(r.get('outcome') == 'completed' for r in results),
             'successful_recommendation_cases': sum(r.get('outcome') == 'completed' and r.get('assessment', {}).get('constraint_pass') is True for r in results),
             'median_terminal_run_wall_seconds': statistics.median(durations) if durations else None,
             'cumulative_polling_seconds': sum(r.get('elapsed_seconds', 0) for r in results), 'workflow_completed': sum(a['workflow_completed'] for a in assessed),
@@ -197,6 +238,87 @@ def summarize(results):
             'constraint_pass_rate': sum(a['constraint_pass'] for a in checked) / len(checked) if checked else None}
 
 
+def result_performance(result):
+    measurement = summarize_events(result.get('events', []))
+    if result.get('final_metrics_complete') is False:
+        measurement['worker_wall_seconds'] = None
+        measurement['worker_pickup_seconds'] = None
+    return measurement
+
+
+def performance_summary(results):
+    measurements = [result_performance(r) for r in results]
+    totals = summarize_events([event for result in results for event in result.get('events', [])])
+    followups = [item for r in results for step in r.get('plan', {}).get('steps', [])
+                 if step.get('tool') == 'agent.specs'
+                 for item in (step.get('result') or {}).get('followups', [])]
+    attempted = [item for item in followups if item.get('searches', 0) > 0 or item.get('model_calls', 0) > 0
+                 or ('searches' not in item and 'model_calls' not in item and item.get('status') != 'budget_exhausted')]
+    resolved = sum(item.get('status') == 'resolved' for item in attempted)
+    report = {'operations': totals['operations'], 'cache': totals['cache'],
+              'performance_measured_cases': sum(p['available'] for p in measurements),
+              'performance_incomplete_cases': sum(r.get('final_metrics_complete') is False for r in results),
+              'followups_attempted': len(attempted), 'followups_resolved': resolved,
+              'followups_budget_skipped': sum(item.get('status') == 'budget_exhausted' and item not in attempted for item in followups),
+              'followup_resolution_rate': resolved / len(attempted) if attempted else None,
+              'followup_statuses': {status: sum(item.get('status') == status for item in followups)
+                                    for status in ('resolved', 'conflicting', 'unknown', 'failed', 'budget_exhausted')}}
+    for metric in ('worker_wall_seconds', 'worker_pickup_seconds', 'user_wait_seconds'):
+        values = [p[metric] for p in measurements if p[metric] is not None]
+        report['total_' + metric] = sum(values) if values else None
+        report['median_' + metric] = statistics.median(values) if values else None
+        report[metric + '_measured_cases'] = len(values)
+    return report
+
+
+def terminal_duration(result):
+    run = result.get('run', {})
+    if run.get('status') not in TERMINAL or not run.get('created_at') or not run.get('updated_at'):
+        return None
+    try:
+        value = (datetime.fromisoformat(run['updated_at'].replace('Z', '+00:00')) -
+                 datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))).total_seconds()
+        return value if value >= 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def _comparison(before, after, lower_is_better=False):
+    relative = None
+    if before is not None and after is not None and before > 0 and after > 0:
+        relative = (before - after) / before if lower_is_better else (after - before) / before
+    return {'before': before, 'after': after, 'relative_improvement': relative}
+
+
+def compare_baseline(results, baseline):
+    matched, excluded, comparisons = [], [], {}
+    before_results, after_results = [], []
+    for result in sorted(results, key=lambda r: r['case']['id']):
+        case = result['case']; identity = case['id']; path = baseline / (identity + '.json')
+        if not path.exists():
+            excluded.append({'case_id': identity, 'reason': 'missing baseline case'})
+            continue
+        before = json.loads(path.read_text(encoding='utf-8'))
+        def labels(value):
+            return {k: v for k, v in value.items() if k == 'goal' or k.startswith('expected_')}
+        if labels(before.get('case', {})) != labels(case):
+            excluded.append({'case_id': identity, 'reason': 'goal or expected labels differ'})
+            continue
+        matched.append(identity); before_results.append(before); after_results.append(result)
+        old = result_performance(before); new = result_performance(result)
+        comparisons[identity] = {'terminal_run_wall_seconds': _comparison(terminal_duration(before), terminal_duration(result), True)}
+        for metric in ('worker_wall_seconds', 'worker_pickup_seconds', 'user_wait_seconds'):
+            comparisons[identity][metric] = _comparison(old[metric], new[metric], True)
+        for metric in ('constraint_pass_rate', 'followup_resolution_rate'):
+            comparisons[identity][metric] = _comparison(summarize([before])[metric], summarize([result])[metric])
+        old_c, old_t = claim_coverage(before); new_c, new_t = claim_coverage(result)
+        comparisons[identity]['claim_evidence_coverage'] = _comparison(old_c / old_t if old_t else None, new_c / new_t if new_t else None)
+    return {'matched_cases': matched, 'excluded_cases': excluded, 'per_case': comparisons,
+            'before_summary': summarize(before_results), 'after_summary': summarize(after_results),
+            'manual_accuracy': {'before': None, 'after': None},
+            'notes': 'Terminal wall time includes user waits. Worker wall time sums measured invocations. Mechanical evidence coverage is not factual accuracy; manual accuracy is unmeasured.'}
+
+
 def claims_in(value):
     if isinstance(value, dict):
         if all(k in value for k in ('claim', 'source_url', 'evidence_quote', 'source_text')):
@@ -209,7 +331,7 @@ def claims_in(value):
             yield from claims_in(child)
 
 
-def export_reports(results, output, seed=42, sample_size=30):
+def export_reports(results, output, seed=42, sample_size=30, baseline=None):
     output.mkdir(parents=True, exist_ok=True)
     summary = summarize(results)
     rows = []
@@ -249,6 +371,18 @@ def export_reports(results, output, seed=42, sample_size=30):
         writer = csv.DictWriter(handle, fieldnames=['case_id','run_id','evidence_id','claim','source_url','evidence_quote','source_text','judgment','notes'])
         writer.writeheader()
         writer.writerows(samples)
+    if baseline is not None:
+        comparison = compare_baseline(results, baseline)
+        save(output / 'comparison.json', comparison)
+        lines = ['# Baseline comparison', '', comparison['notes'], '',
+                 f"Matched cases: {len(comparison['matched_cases'])}", '',
+                 '| Case | Metric | Before | After | Relative improvement |', '|---|---|---|---|---|']
+        for identity, metrics in comparison['per_case'].items():
+            for metric, values in metrics.items():
+                rendered = [str(values[key]) if values[key] is not None else 'not measured' for key in ('before', 'after', 'relative_improvement')]
+                lines.append('| ' + ' | '.join([identity, metric, *rendered]) + ' |')
+        lines.extend(['', 'Excluded cases: ' + json.dumps(comparison['excluded_cases'])])
+        (output / 'comparison.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     return summary
 
 
@@ -287,6 +421,8 @@ def main():
     parser.add_argument('--interval', type=float, default=2)
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--case', action='append', help='Run only these case IDs')
+    parser.add_argument('--baseline', type=Path, help='Prior output directory; compare identical goal and expected labels')
+    parser.add_argument('--report-only', action='store_true', help='Regenerate reports from saved files without API calls')
     parser.add_argument('--manual', type=Path, help='Read completed manual CSV only; makes no API calls')
     args = parser.parse_args()
     if args.manual:
@@ -311,7 +447,11 @@ def main():
     if any('do not email' not in c['goal'].lower() for c in cases):
         parser.error('Every case must explicitly say Do not email')
     def report():
-        return export_reports([results_by_id[key] for key in sorted(results_by_id)], args.output, args.seed)
+        return export_reports([results_by_id[key] for key in sorted(results_by_id)], args.output, args.seed, baseline=args.baseline)
+
+    if args.report_only:
+        print(json.dumps(report(), indent=2))
+        return
 
     with httpx.Client(base_url=args.base_url, timeout=30) as client:
         try:

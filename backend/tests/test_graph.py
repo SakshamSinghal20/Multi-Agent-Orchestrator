@@ -36,7 +36,9 @@ def plan_run(db, graph, run=None):
 
 
 def event_types(db, run_id):
-    return db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id).order_by(AuditEvent.sequence)).scalars().all()
+    # Keep state-machine assertions independent of additive observability events.
+    return db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id,
+                      AuditEvent.event_type != "WORKER_METRICS").order_by(AuditEvent.sequence)).scalars().all()
 
 
 def test_valid_plan_is_saved_and_graph_waits_for_review(db, graph, monkeypatch):

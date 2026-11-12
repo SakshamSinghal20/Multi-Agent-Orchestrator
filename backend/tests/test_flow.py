@@ -172,7 +172,9 @@ def test_complete_run_pauses_twice_and_sends_once(db):
     assert FakeSMTP.sent[0]["Subject"] == "Sony WH-1000XM5: the pick"
     body = FakeSMTP.sent[0].get_content()
     assert decision["pick"]["url"] in body and f"Why: {decision['pick']['why']}" in body and "[medium] No reviews found" in body
-    assert db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id)
+    # Timing events are additive; preserve the exact state/approval event sequence.
+    assert db.execute(select(AuditEvent.event_type).where(AuditEvent.run_id == run_id,
+                      AuditEvent.event_type != "WORKER_METRICS")
                       .order_by(AuditEvent.sequence)).scalars().all() == [
         "RUN_CREATED", "PLANNING_STARTED", "PLAN_SAVED", "PLAN_CONFIRMED", *["STEP_COMPLETED"] * 6,
         "APPROVAL_REQUESTED", "STEP_APPROVED", "STEP_COMPLETED", "RUN_COMPLETED",

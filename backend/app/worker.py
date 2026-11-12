@@ -13,6 +13,9 @@ from app.db import Run, SessionLocal
 from app.graph import build_graph, open_checkpointer
 from app.schemas import RunStatus
 from app.tools import sync_registry
+from app.runtime import research_session, measure
+from app.followup import followup_scope
+from app.runs import append_event
 
 log = logging.getLogger(__name__)
 # A worker renews its lease every LEASE_SECONDS / 3 while it drives a run, so a long step (minutes of page fetches
@@ -28,6 +31,7 @@ class Worker:
     def __init__(self, worker_id: str | None = None, graph=None):
         self.worker_id = worker_id or f"worker-{uuid.uuid4()}"
         self.graph = graph
+        self.pickup_delay_seconds = 0.0
 
     def claim(self, target_run_id: uuid.UUID | None = None) -> uuid.UUID | None:
         """Lease the run that has waited longest. CREATED/PLANNING need planning; EXECUTING means the operator
@@ -46,6 +50,7 @@ class Worker:
             ).scalar_one_or_none()
             if run is None:
                 return None
+            self.pickup_delay_seconds = max(0.0, (now - run.updated_at).total_seconds())
             run.lease_owner = self.worker_id
             run.lease_until = now + timedelta(seconds=LEASE_SECONDS)
             run_id = run.id
@@ -67,17 +72,34 @@ class Worker:
         stop = threading.Event()
         heartbeat = threading.Thread(target=self.renew_lease, args=(run_id, stop), daemon=True)
         heartbeat.start()
-        try:
-            self.process(run_id)
-        except Exception:
-            # The lease is kept, so the run is retried only after it expires instead of in a tight loop.
-            log.exception("Worker failed while processing run %s", run_id)
-            raise
-        finally:
-            stop.set()
-            heartbeat.join()
+        started = time.perf_counter()
+        with research_session(str(run_id)) as session, followup_scope():
+            try:
+                with measure("worker"):
+                    self.process(run_id)
+            except Exception:
+                # The lease is kept, so the run is retried only after it expires instead of in a tight loop.
+                log.exception("Worker failed while processing run %s", run_id)
+                raise
+            finally:
+                stop.set()
+                heartbeat.join()
+                self.record_metrics(run_id, session.snapshot(), time.perf_counter() - started)
         self.release(run_id)
         return True
+
+    def record_metrics(self, run_id, metrics, wall_seconds):
+        """A failed metrics write must not turn completed work into a tool retry."""
+        try:
+            with SessionLocal() as db:
+                run = db.get(Run, run_id)
+                if run is not None and run.lease_owner == self.worker_id:
+                    append_event(db, run_id, "WORKER_METRICS", self.worker_id, {
+                        "session_id": str(uuid.uuid4()), "metrics": metrics,
+                        "wall_seconds": wall_seconds, "worker_pickup_seconds": self.pickup_delay_seconds})
+                    db.commit()
+        except Exception:
+            log.warning("Could not persist metrics for run %s", run_id, exc_info=True)
 
     def renew_lease(self, run_id: uuid.UUID, stop: threading.Event) -> None:
         while not stop.wait(LEASE_SECONDS / 3):
