@@ -154,6 +154,10 @@
   .step[data-state="failed"] .chip { color: var(--night); background: var(--rose); }
   .step .err { color: var(--rose); font-size: 14px; margin: 0; }
   details summary { cursor: pointer; color: var(--dim); font-size: 14px; }
+  .source-evidence { max-width: 70ch; margin-block: 18px; overflow-wrap: anywhere; user-select: text; }
+  .source-evidence summary { padding-block: 8px; color: var(--paper); }
+  .evidence-item { margin-block: 18px; }
+  .evidence-item blockquote { margin: 8px 0; padding: 0; line-height: 1.6; }
   pre { margin: 8px 0 0; padding: 12px; background: rgba(0, 0, 0, .35); border-radius: 12px; overflow: auto; max-height: 260px; font-size: 12px; color: var(--paper); }
   @media (max-width: 759px), (prefers-reduced-motion: reduce) {
     .pin-zone { height: auto; }
@@ -705,6 +709,27 @@ function offerLink(link, choice) {
 
 const shortName = (name) => name.split(/\s[|(–-]\s?|,\s/)[0].trim();
 
+function renderEvidence(choice, onToggle = () => {}) {
+  const details = el("details", "", "source-evidence");
+  details.addEventListener("toggle", onToggle);
+  const records = choice.evidence || [];
+  details.append(el("summary", `Source evidence (${records.length})`));
+  details.append(el("p", "Saved excerpts support inspection. Quote matching does not independently establish factual accuracy."));
+  if (!records.length) details.append(el("p", "No saved source excerpts. Verify this result before buying."));
+  for (const record of records) {
+    const item = el("div", "", "evidence-item");
+    item.append(el("p", record.claim), el("blockquote", record.evidence_quote));
+    if (isWeb(record.source_url)) item.append(Object.assign(el("a", "Open source"), {
+      href: record.source_url, target: "_blank", rel: "noopener noreferrer"
+    }));
+    const at = record.retrieved_at ? new Date(record.retrieved_at) : null;
+    const kind = record.source_kind === "snippet" ? "Search snippet" : "Fetched page";
+    item.append(el("p", `${kind} · ${at && !Number.isNaN(at.getTime()) ? `Retrieved ${at.toLocaleString()}` : "Retrieval time unavailable"}`));
+    details.append(item);
+  }
+  return details;
+}
+
 // The decision agent's report: the pick unveiled big, a deck of runners-up to fling through, caveats, and the critic's issues.
 function renderReport(decision) {
   $("report-section").hidden = !decision;
@@ -723,6 +748,11 @@ function renderReport(decision) {
 
   const rest = $("report-rest");
   rest.replaceChildren();
+  rest.append(el("p", decision.verification?.status === "checked"
+    ? "Automated consistency checks passed. Source accuracy still needs review."
+    : "This recommendation needs review. Check the evidence and unresolved concerns."));
+  if (pick.observed_at) rest.append(el("p", `Offer observed ${new Date(pick.observed_at).toLocaleString()}. Prices can change.`));
+  rest.append(renderEvidence(pick));
   if (decision.runners_up.length) {
     rest.append(el("h3", "Runners-up"));
     if (decision.runners_up.length > 1) rest.append(el("p", "Fling the top card away to see the next.", "gesture-hint"));
@@ -730,6 +760,7 @@ function renderReport(decision) {
     decision.runners_up.slice().reverse().forEach(choice => {  // the last child is on top
       const card = el("article", "", "alt glass");
       card.append(el("p", shortName(choice.name), "name"), offerLink(el("a", `${rupees(choice.price_inr)} on ${choice.store}`, "offer"), choice), el("p", choice.why));
+      card.append(renderEvidence(choice, () => stack(deck)));
       card.title = choice.name;
       if (decision.runners_up.length > 1) {
         const toBack = () => { deck.prepend(card); stack(deck); };
