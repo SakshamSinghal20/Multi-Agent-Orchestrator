@@ -228,7 +228,8 @@ def test_review_keeps_cited_points_and_the_store_rating(monkeypatch, web_for_one
         cons=[agents.Point(point="Runs hot", source_url=SNIPPET), agents.Point(point="Made up", source_url="https://x.example")]))
     [product] = agents.review(agents.ReviewArgs(), web_for_one_product).products
     assert (product.rating, product.rating_count) == (4.0, 371)
-    assert [p.point for p in product.pros] == ["Good value"] and [p.point for p in product.cons] == ["Runs hot"]
+    # The retrieved review page replaces its snippet and does not support "Runs hot".
+    assert [p.point for p in product.pros] == ["Good value"] and product.cons == []
 
 
 def test_review_and_specs_exclude_unrelated_snippets_and_fetches(monkeypatch, web_for_one_product):

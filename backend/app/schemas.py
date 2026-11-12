@@ -5,6 +5,8 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from app.evidence import Evidence
+
 
 class RunStatus(StrEnum):
     CREATED = "CREATED"
@@ -77,6 +79,7 @@ class Criterion(BaseModel):
     source_url: str
     evidence_quote: str = ""
     advisory: bool = True  # guide advice cannot replace an explicit shopper requirement
+    evidence: Evidence | None = None
 
 
 class Requirements(Needs):

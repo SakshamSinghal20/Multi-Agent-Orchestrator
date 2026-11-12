@@ -6,10 +6,11 @@ import statistics
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
@@ -17,6 +18,7 @@ from app import agents, stores
 from app.config import settings
 from app.constraints import email_allowed
 from app.db import Notification, Run, SessionLocal, ToolRegistry
+from app.evidence import product_identity, resolve_product_ids
 
 
 class NonRetryableToolError(ValueError):
@@ -56,10 +58,18 @@ StoreName = Literal["amazon", "flipkart", "reliancedigital", "vijaysales"]
 class Offer(BaseModel):
     store: str
     name: str
-    price_inr: float
+    price_inr: float = Field(gt=0, allow_inf_nan=False)
     url: str
     rating: float | None = None  # out of 5, where the store shows it
     rating_count: int | None = None
+    product_id: str = ""
+    observed_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def identify(self):
+        if not self.product_id:
+            self.product_id = product_identity(self.name)
+        return self
 
 
 class SearchArgs(BaseModel):
@@ -85,7 +95,8 @@ def search_stores(args: SearchArgs, call: Call) -> SearchResult:
     for store in dict.fromkeys(args.stores):
         try:
             found = stores.search_store(store, args.product)
-            offers += found
+            observed_at = datetime.now(timezone.utc)
+            offers += [{**o, "observed_at": observed_at} for o in found]
             if not found:
                 failed.append(StoreFailure(store=store, reason="no results found"))
         except Exception as exc:  # one store being down or blocking us doesn't stop the others
@@ -175,6 +186,8 @@ class CandidatePrice(BaseModel):
     cheapest: Offer
     offers: int  # offers for this product found across the stores, its own included
     failed: list[StoreFailure]
+    product_id: str = ""
+    matched_offers: list[Offer] = Field(default_factory=list)
 
 
 class PriceResult(BaseModel):
@@ -224,8 +237,15 @@ def price(args: PriceArgs, call: Call) -> PriceResult:
         except RuntimeError as exc:  # no store found anything: the candidate's own offer still stands
             offers, failed = [], [StoreFailure(store="all", reason=str(exc)[:200])]
         same = {o.url: o for o in [candidate] + same_product(candidate, offers)}
+        same = {url: o.model_copy(update={"product_id": candidate.product_id}) for url, o in same.items()}
         prices.append(CandidatePrice(name=candidate.name, searched_for=query, offers=len(same), failed=failed,
+                                     product_id=candidate.product_id, matched_offers=list(same.values()),
                                      cheapest=min(same.values(), key=lambda o: o.price_inr)))
+    identities = resolve_product_ids([p.model_dump() for p in shortlist.candidates], [p.model_dump() for p in prices])
+    for p in prices:
+        p.product_id = identities[p.name]
+        p.cheapest = p.cheapest.model_copy(update={"product_id": p.product_id})
+        p.matched_offers = [o.model_copy(update={"product_id": p.product_id}) for o in p.matched_offers]
     return PriceResult(prices=prices)
 
 
@@ -322,11 +342,11 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
     Tool("agent.specs",
          "Specs agent: reads each shortlisted product's page and searches the web for its specifications, and gives "
          "each product's value for every criterion in the requirements, with its source.",
-         agents.SpecsArgs, agents.SpecsResult, agents.specs, input_from=("agent.research",)),
+         agents.SpecsArgs, agents.SpecsResult, agents.specs, input_from=("agent.research", "agent.price")),
     Tool("agent.review",
          "Review agent: reads each shortlisted product's customer reviews and review articles on the web, and lists "
          "its pros and cons, with sources.",
-         agents.ReviewArgs, agents.ReviewResult, agents.review, input_from=("agent.research",)),
+         agents.ReviewArgs, agents.ReviewResult, agents.review, input_from=("agent.research", "agent.price")),
     Tool("agent.critic",
          "Critic agent: checks every shortlisted product against the requirements and criteria, using its price, "
          "specs and reviews, and lists each one's problems.",

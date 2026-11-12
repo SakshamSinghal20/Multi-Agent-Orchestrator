@@ -2,19 +2,21 @@
 
 import json
 import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from langchain.chat_models import init_chat_model
 from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import web
 from app.config import settings
 from app.constraints import constrain_requirements
 from app.schemas import Criterion, Needs, Requirements
 from app.stores import short_name
+from app.evidence import Evidence, Verification, capture_evidence, normalize, product_identity, resolve_product_ids, valid_evidence
 
 if TYPE_CHECKING:
     from app.tools import Call
@@ -98,11 +100,14 @@ def extract_requirements(goal: str) -> Requirements:
         if not guides:
             raise RuntimeError("no buying guide could be read")
         evidence = guide_evidence(guides)
+        at = datetime.now(timezone.utc)
         found = ask_llm(GuideChoices, prompt("criteria"), f"Shopper needs:\n{needs.model_dump_json()}\n\n"
                         + "\n".join(f"Evidence {number}: {text}" for number, (_, text) in evidence.items())).criteria
         # The model selects source IDs; the application copies their text and URL.
         # It never asks a small model to reconstruct citations or numeric guide targets.
         criteria = selected_criteria(found, evidence, needs)
+        criteria = [c.model_copy(update={"evidence": capture_evidence(
+            "requirements", c.evidence_quote, c.source_url, c.evidence_quote, guides[c.source_url], at)}) for c in criteria]
         return needs.model_copy(update={"criteria": criteria,
                                        "criteria_error": None if criteria else "the guides gave no usable criteria"})
     except Exception as exc:
@@ -160,6 +165,10 @@ def shortlist(call: "Call") -> list[dict]:
     return call.input["agent.research"]["candidates"]
 
 
+def product_ids(call: "Call") -> dict[str, str]:
+    return resolve_product_ids(shortlist(call), call.input.get("agent.price", {}).get("prices", []))
+
+
 def read_page(url: str, focus: list[str], limit: int = 3000) -> str:
     try:
         return web.page_text(url, limit=limit, focus=focus)
@@ -191,19 +200,25 @@ class SpecsArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Spec(BaseModel):
+class FoundSpec(BaseModel):
     criterion: str
     value: str  # "unknown" when no source gives it
     source_url: str
     evidence_quote: str = ""
 
 
+class Spec(FoundSpec):
+    evidence: list[Evidence] = Field(default_factory=list)
+    status: Literal["supported", "unknown", "conflicting"] = "unknown"
+
+
 class FoundSpecs(BaseModel):
-    specs: list[Spec]
+    specs: list[FoundSpec]
 
 
 class ProductSpecs(BaseModel):
     name: str
+    product_id: str = ""
     specs: list[Spec]  # one per criterion, in the requirements' order
 
 
@@ -211,7 +226,8 @@ class SpecsResult(BaseModel):
     products: list[ProductSpecs]
 
 
-def supported_spec(spec: Spec, sources: dict[str, str]) -> Spec | None:
+def supported_spec(spec: FoundSpec, sources: dict[str, str]) -> Spec | None:
+    spec = Spec.model_validate(spec.model_dump())
     if spec.source_url not in sources or not spec.value.strip(" .") or spec.value.strip().lower() == "unknown":
         return None
     normalize = lambda text: " ".join(text.casefold().strip(" .").split())
@@ -237,18 +253,50 @@ def specs(args: SpecsArgs, call: "Call") -> SpecsResult:
     wanted = [c["name"] for c in (call.requirements or {}).get("criteria", [])] or ["Main specifications"]
     focus = [w for name in wanted for w in re.findall(r"[A-Za-z]{3,}", name)]
     products = []
+    identities = product_ids(call)
     for product in shortlist(call):
+        identity = identities[product["name"]]
         sources = {product["url"]: f"Store listing: {product['name']}\n{read_page(product['url'], focus)}"}
         sources |= {url: text for url, text in search_snippets(f"{short_name(product['name'])} specifications",
                                                             subject=source_subject(product, call)).items()
                     if url not in sources}
+        at = datetime.now(timezone.utc)
         found = ask_llm(FoundSpecs, prompt("specs"), f"Product:\n{product['name']}\n\nCriteria:\n"
                         + "\n".join(f"- {name}" for name in wanted) + f"\n\n{sources_text(sources)}").specs
         # Only values that cite one of the sources above; anything else the model made up.
-        cited = {s.criterion.lower(): supported for s in found if (supported := supported_spec(s, sources)) is not None}
-        products.append(ProductSpecs(name=product["name"], specs=[
-            cited.get(name.lower()) or Spec(criterion=name, value="unknown", source_url="") for name in wanted]))
+        cited: dict[str, list[Spec]] = {}
+        for s in found:
+            supported = supported_spec(s, sources)
+            if supported is None:
+                continue
+            record = capture_evidence(identity, supported.value, supported.source_url, supported.evidence_quote,
+                                      sources[supported.source_url], at,
+                                      "page" if supported.source_url == product["url"] else "snippet")
+            if record:
+                cited.setdefault(s.criterion.casefold(), []).append(supported.model_copy(
+                    update={"evidence": [record], "status": "supported"}))
+        products.append(ProductSpecs(name=product["name"], product_id=identity, specs=[
+            merge_specs(name, cited.get(name.casefold(), [])) for name in wanted]))
+    # Facts belong to a configuration, not a retailer. Preserve conflicting values.
+    for identity in {p.product_id for p in products}:
+        group = [p for p in products if p.product_id == identity]
+        shared = [merge_specs(name, [s for p in group for s in p.specs if s.criterion.casefold() == name.casefold()])
+                  for name in wanted]
+        for p in group:
+            p.specs = shared
     return SpecsResult(products=products)
+
+
+def merge_specs(criterion: str, specs: list[Spec]) -> Spec:
+    records = {e.id: e for s in specs for e in s.evidence}
+    known = [s for s in specs if s.status == "supported"]
+    values = {normalize(s.value).strip(" .") for s in known}
+    conflict = any(s.status == "conflicting" for s in specs) or len(values) > 1
+    if conflict:
+        return Spec(criterion=criterion, value="unknown", source_url="", evidence=list(records.values()), status="conflicting")
+    if known:
+        return known[0].model_copy(update={"evidence": list(records.values())})
+    return Spec(criterion=criterion, value="unknown", source_url="")
 
 
 # --- agent.review: what owners and reviewers say about each candidate ---
@@ -260,18 +308,24 @@ class ReviewArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class Point(BaseModel):
+class FoundPoint(BaseModel):
     point: str
     source_url: str
+    evidence_quote: str = ""
+
+
+class Point(FoundPoint):
+    evidence: Evidence | None = None
 
 
 class FoundReview(BaseModel):
-    pros: list[Point]
-    cons: list[Point]
+    pros: list[FoundPoint]
+    cons: list[FoundPoint]
 
 
 class ProductReview(BaseModel):
     name: str
+    product_id: str = ""
     rating: float | None  # the store's, from agent.research
     rating_count: int | None
     pros: list[Point]
@@ -288,22 +342,36 @@ def mentions_reviews(text: str) -> bool:
 
 def review(args: ReviewArgs, call: "Call") -> ReviewResult:
     products = []
+    identities = product_ids(call)
     for product in shortlist(call):
+        identity = identities[product["name"]]
         sources = {}
         if mentions_reviews(page := read_page(product["url"], REVIEW_FOCUS)):  # Flipkart's page has no reviews
             sources[product["url"]] = page
         found = search_snippets(f"{short_name(product['name'])} review", n=5, subject=source_subject(product, call))
+        pages = set(sources)
         # The top two results in full, not just their snippets: review articles, or a store's own review pages.
         for url in [url for url in found if url not in sources][:2]:
             if mentions_reviews(text := read_page(url, focus=[], limit=2000)):
                 found[url] = text
+                pages.add(url)
         sources |= {url: text for url, text in found.items() if url not in sources}
+        at = datetime.now(timezone.utc)
         said = (ask_llm(FoundReview, prompt("review"), f"Product:\n{product['name']}\n\n{sources_text(sources)}")
                 if sources else FoundReview(pros=[], cons=[]))
-        products.append(ProductReview(name=product["name"], rating=product.get("rating"),
+        def supported_points(points: list[FoundPoint]) -> list[Point]:
+            result = []
+            for point in points:
+                quote = point.evidence_quote or point.point
+                e = capture_evidence(identity, point.point, point.source_url, quote,
+                                     sources.get(point.source_url, ""), at,
+                                     "page" if point.source_url in pages else "snippet")
+                if e:
+                    result.append(Point(point=point.point, source_url=point.source_url, evidence_quote=quote, evidence=e))
+            return result[:5]
+        products.append(ProductReview(name=product["name"], product_id=identity, rating=product.get("rating"),
                                       rating_count=product.get("rating_count"),
-                                      pros=[p for p in said.pros if p.source_url in sources][:5],
-                                      cons=[p for p in said.cons if p.source_url in sources][:5]))
+                                      pros=supported_points(said.pros), cons=supported_points(said.cons)))
     return ReviewResult(products=products)
 
 
@@ -479,6 +547,9 @@ class Choice(BaseModel):
     store: str
     url: str
     why: str
+    product_id: str = ""
+    evidence: list[Evidence] = Field(default_factory=list)
+    observed_at: datetime | None = None
 
 
 class DecisionResult(BaseModel):
@@ -486,14 +557,22 @@ class DecisionResult(BaseModel):
     runners_up: list[Choice]
     caveats: list[str]
     issues: list[Issue]  # the critic's, so the report has them
+    verification: Verification = Field(default_factory=Verification)
 
 
 def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
     products, best = shortlist(call), offers(call)
+    identities = product_ids(call)
     issues = [Issue.model_validate(i) for i in call.input.get("agent.critic", {}).get("issues", []) if not commercial_claim(i["issue"])]
     issues += budget_issues(call)
     verified, _ = criterion_checks(call)
     issues = list({(i.product, i.issue): i for i in issues + verified}.values())
+    from app.constraints import model_matches
+    models = (call.requirements or {}).get("requested_models", [])
+    mismatched = {p["name"] for p, offer in zip(products, best) if models and not any(
+        model_matches(p["name"], m) and model_matches(offer["name"], m) for m in models)}
+    issues += [Issue(product=name, severity="high", issue="Does not match the requested model/configuration")
+               for name in sorted(mismatched)]
     numbers = {product["name"]: number for number, product in enumerate(products, 1)}
     found = ask_llm(FoundDecision, prompt("decision"),
                     f"Shopper's requirements:\n{requirements_text(call)}\n\n{dossier(call)}\n\nThe critic's issues:\n"
@@ -501,7 +580,7 @@ def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
     if not 1 <= found.pick.product <= len(products):
         # The retry loop asks again; a pick that isn't on the shortlist is never reported.
         raise ValueError(f"The pick, product {found.pick.product}, is not on the shortlist of {len(products)}")
-    failed = {i.product for i in verified if i.severity == "high"}
+    failed = {i.product for i in verified if i.severity == "high"} | mismatched
     budget = (call.requirements or {}).get("budget_inr")
     eligible = [n for n, p in enumerate(products, 1) if p["name"] not in failed
                 and (budget is None or best[n - 1]["price_inr"] <= budget)]
@@ -513,9 +592,26 @@ def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
     def choice(c: FoundChoice) -> Choice:
         offer = best[c.product - 1]
         name = products[c.product - 1]["name"]
+        identity = identities[name]
         facts = next((p["specs"] for p in call.input.get("agent.specs", {}).get("products", []) if p["name"] == name), [])
+        evidence = [Evidence.model_validate(e) for s in facts
+                    for e in s.get("evidence", []) if valid_evidence(
+                        e, identity, s["value"] if s.get("status") == "supported" else None)]
         known = [f"{s['criterion']}: {s['value']}" for s in facts
-                 if s["value"].strip().lower() != "unknown" and not commercial_claim(s['criterion'])]
+                 if s.get("status") == "supported" and any(valid_evidence(e, identity, s["value"]) for e in s.get("evidence", []))
+                 and s["value"].strip().lower() != "unknown" and not commercial_claim(s['criterion'])]
+        for s in facts:
+            if s.get("status") == "conflicting" or (s["value"].strip().lower() != "unknown" and
+                    not any(valid_evidence(e, identity, s["value"]) for e in s.get("evidence", []))):
+                issues.append(Issue(product=name, severity="medium",
+                                    issue=f"{s['criterion']}: conflicting or missing saved evidence; verify before buying"))
+        for review in call.input.get("agent.review", {}).get("products", []):
+            if review["name"] == name:
+                for point in review.get("pros", []) + review.get("cons", []):
+                    if point.get("evidence") and valid_evidence(point["evidence"], identity, point["point"]):
+                        evidence.append(Evidence.model_validate(point["evidence"]))
+                    else:
+                        issues.append(Issue(product=name, severity="medium", issue="Review claim lacks saved evidence; verify before buying"))
         concerns = [i for i in issues if i.product == name]
         reason = "Provisional choice; unresolved concerns remain." if concerns else "Option based on the available product evidence."
         if known:
@@ -528,9 +624,20 @@ def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
         reason += (f" Store rating: {rating:g}/5" + (f" from {count:,} ratings." if count else "; rating count unavailable.")
                    if rating is not None else " No verified store rating.")
         return Choice(name=products[c.product - 1]["name"], price_inr=offer["price_inr"], store=offer["store"],
-                      url=offer["url"], why=reason)
+                      url=offer["url"], why=reason, product_id=identity, evidence=evidence,
+                      observed_at=offer.get("observed_at"))
 
     runners_up = [c for c in found.runners_up if c.product in eligible and c.product != found.pick.product]
-    return DecisionResult(pick=choice(found.pick), runners_up=[choice(c) for c in runners_up[:2]],
-                          caveats=list(dict.fromkeys(i.issue for i in issues if i.product == products[found.pick.product - 1]["name"])),
-                          issues=issues)
+    pick = choice(found.pick)
+    alternatives = [choice(c) for c in runners_up[:2]]
+    warnings = [i.issue for i in issues if i.product in {c.name for c in [pick] + alternatives}]
+    for c in [pick] + alternatives:
+        if not c.evidence:
+            warnings.append(f"{c.name}: no saved claim evidence; verify before buying")
+        if c.observed_at is None:
+            warnings.append(f"{c.name}: offer retrieval time unavailable; verify the current price")
+    return DecisionResult(pick=pick, runners_up=alternatives,
+                          caveats=list(dict.fromkeys(warnings)), issues=issues,
+                          verification=Verification(status="needs_review" if warnings else "checked",
+                              checks=["shortlist", "budget", "requested_model", "numeric_constraints", "saved_evidence"],
+                              warnings=list(dict.fromkeys(warnings))))

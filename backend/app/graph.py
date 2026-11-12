@@ -155,7 +155,7 @@ def planner(state: State, config: RunnableConfig) -> State:
             version = run.plan_version + 1
             summary = plan.summary or "; ".join(step.purpose for step in plan.steps)[:1000]
             saved = SavedPlan(run_id=run_id, version=version, summary=summary, model=settings.llm_model,
-                              requirements=requirements.model_dump())
+                              requirements=requirements.model_dump(mode="json"))
             db.add(saved)
             db.flush()
             for position, step in enumerate(plan.steps, 1):
@@ -165,7 +165,7 @@ def planner(state: State, config: RunnableConfig) -> State:
             transition(db, run_id, RunStatus.PLAN_READY, expected_version=expected_version,
                        event_type="PLAN_SAVED", actor="worker",
                        payload={"plan_id": str(saved.id), "plan_version": version, "plan": plan.model_dump(),
-                                "requirements": requirements.model_dump()},
+                                "requirements": requirements.model_dump(mode="json")},
                        fields={"plan_version": version}, commit=False)
             db.commit()
         return {"status": run.status}
@@ -230,7 +230,7 @@ def dispatch(state: State, config: RunnableConfig) -> State:
         requirements = plan_requirements(db, step)
         try:
             requirements = constrain_requirements(run.goal, Requirements.model_validate(requirements or {
-                "category": "", "budget_inr": None, "uses": [], "must_haves": []})).model_dump()
+                "category": "", "budget_inr": None, "uses": [], "must_haves": []})).model_dump(mode="json")
             if step.tool == "notify.email" and not requirements["email_allowed"]:
                 raise NonRetryableToolError("Email is disabled by the shopper's request")
         except ValueError as exc:
@@ -267,7 +267,7 @@ def dispatch(state: State, config: RunnableConfig) -> State:
                 return {"status": status}
             time.sleep(RETRY_DELAY_SECONDS * attempt)
             continue
-        return record_step(run_id, step_id, owner, attempt, result=result.model_dump())
+        return record_step(run_id, step_id, owner, attempt, result=result.model_dump(mode="json"))
 
 
 def record_step(run_id: uuid.UUID, step_id: uuid.UUID, owner: str, attempt: int,

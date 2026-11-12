@@ -23,7 +23,8 @@ TEAM = ["agent.research", "agent.price", "agent.specs", "agent.review", "agent.c
 
 
 def plan(goal=None, tools=None, requirements=None):
-    after = {"agent.research": [], "agent.critic": ["s2", "s3", "s4"], "agent.decision": ["s5"]}
+    after = {"agent.research": [], "agent.specs": ["s2"], "agent.review": ["s2"],
+             "agent.critic": ["s2", "s3", "s4"], "agent.decision": ["s5"]}
     return PlanSchema.model_validate({
         "summary": "Research the headphones, decide, and email the recommendation.",
         "steps": [{"id": f"s{i}", "purpose": tool, "tool": tool, "args": {"query": "Sony WH-1000XM5"} if i == 1 else {},
@@ -441,3 +442,39 @@ def test_the_lease_is_renewed_while_a_long_step_runs(db, monkeypatch):
     monkeypatch.setitem(TOOLS, "agent.research", replace(real, fn=slow_research))
     assert Worker().tick(run_id)
     assert run_json(run_id)["status"] == "AWAITING_APPROVAL"
+
+
+def test_full_research_preserves_evidence_through_api_checkpoint_and_decision(monkeypatch):
+    import re
+    from app.schemas import Criterion, Requirements
+
+    monkeypatch.setattr(graph_module, "extract_requirements", lambda goal: Requirements(
+        category="headphones", budget_inr=None, uses=[], must_haves=[], criteria=[
+            Criterion(name="Battery Life", target="Long battery life", why="Travel", source_url="https://guide.example/")]))
+    monkeypatch.setattr(web, "page_text", lambda *a, **kw: "Battery life: 30 hours with ANC on. Reviews: Comfortable for travel.")
+
+    def evidence_llm(schema, system, human):
+        if schema is agents.FoundSpecs:
+            source = re.search(r"Source (https?://\S+):\n", human)[1]
+            return schema(specs=[agents.Spec(criterion="Battery Life", value="30 hours with ANC on", source_url=source)])
+        if schema is agents.FoundReview:
+            source = re.search(r"Source (https?://\S+):\n", human)[1]
+            return schema(pros=[agents.Point(point="Comfortable for travel", source_url=source)], cons=[])
+        return fake_llm(schema, system, human)
+
+    monkeypatch.setattr(agents, "ask_llm", evidence_llm)
+    worker, run_id = run_to_approval()
+    assert run_json(run_id)["status"] == "AWAITING_APPROVAL"
+    plan_data = api.get(f"/api/v1/runs/{run_id}/plan").json()
+    results = {s["tool"]: s["result"] for s in plan_data["steps"]}
+    choice = results["agent.decision"]["pick"]
+    assert choice["product_id"] and choice["observed_at"]
+    assert choice["evidence"] and "30 hours with ANC on" in choice["why"]
+    for e in choice["evidence"]:
+        assert e["retrieved_at"].endswith("Z")
+        assert e["product_id"] == choice["product_id"]
+        assert e["evidence_quote"] in e["source_text"]
+    # Another worker can still resume the approval checkpoint and finish normally.
+    assert decide(run_id, "approve").status_code == 200
+    Worker().tick(run_id)
+    assert run_json(run_id)["status"] == "COMPLETED"
