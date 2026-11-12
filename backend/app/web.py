@@ -12,13 +12,23 @@ from urllib.parse import urlsplit
 import httpx
 from selectolax.lexbor import LexborHTMLParser
 
-from app import stores
+from app import stores, runtime
+from app.runtime import SourceText, SearchHit, source_time
 from app.config import settings
 
 RETRY_SECONDS = 5
 
 
 def search(query: str, n: int = 5) -> list[dict]:
+    return runtime.cached('search', (query, n), lambda: _search(query, n), ttl=120)
+
+
+def _search(query: str, n: int) -> list[dict]:
+    with runtime.measure('search'):
+        return _search_network(query, n)
+
+
+def _search_network(query: str, n: int) -> list[dict]:
     """The top results as [{title, url, snippet}]. No results usually means SearXNG benched its engines for a few
     seconds after errors, so it's asked once more."""
     for attempt in range(2):
@@ -28,7 +38,7 @@ def search(query: str, n: int = 5) -> list[dict]:
                              params={"q": query, "format": "json", "language": "en-IN", "safesearch": 2})
         response.raise_for_status()
         if results := response.json()["results"]:
-            return [{"title": r.get("title", ""), "url": r["url"], "snippet": r.get("content", "")} for r in results[:n]]
+            return [SearchHit({"title": r.get("title", ""), "url": r["url"], "snippet": r.get("content", "")}) for r in results[:n]]
     return []
 
 
@@ -82,7 +92,7 @@ def excerpt(text: str, focus: list[str], limit: int) -> str:
     return " … ".join(text[start:end] for start, end in merged)[:limit] if merged else text[:limit]
 
 
-def page_text(url: str, limit: int = 4000, focus: list[str] = ()) -> str:
+def page_text(url: str, limit: int = 4000, focus: list[str] = (), refresh: bool = False) -> str:
     """A page's visible text, cut to `limit` characters so it fits the LLM's context: its start, or the parts around
     the `focus` words. Plain HTTP first, then the browser when HTTP is blocked or the page renders its text with
     JavaScript."""
@@ -90,6 +100,16 @@ def page_text(url: str, limit: int = 4000, focus: list[str] = ()) -> str:
     # resolves public when checked and private when fetched); pin the resolved address if this leaves a dev box.
     if not is_public(url):
         raise ValueError(f"not a public web page: {url}")
+    text = runtime.cached('page', url, lambda: _page_source(url), refresh=refresh)
+    return SourceText(excerpt(text, list(focus), limit), source_time(text), 'page')
+
+
+def _page_source(url: str) -> SourceText:
+    with runtime.measure('page_fetch'):
+        return _fetch_page_source(url)
+
+
+def _fetch_page_source(url: str) -> SourceText:
     text = ""
     try:
         text = visible_text(stores.fetch_http(url, allowed=is_public))
@@ -97,4 +117,4 @@ def page_text(url: str, limit: int = 4000, focus: list[str] = ()) -> str:
         pass
     if len(text) < 500:
         text = visible_text(stores.fetch_browser(url, allowed=is_public))
-    return excerpt(text, list(focus), limit)
+    return SourceText(text[:200_000])  # bound retained page text as well as the number of cached entries

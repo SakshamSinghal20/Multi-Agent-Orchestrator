@@ -11,6 +11,7 @@ from urllib.parse import quote_plus, urlsplit
 
 import httpx
 from selectolax.lexbor import LexborHTMLParser
+from app import runtime
 
 USER_AGENT = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/129.0 Safari/537.36")
@@ -129,6 +130,11 @@ def fetch_http(url: str, allowed: Callable[[str], bool] | None = None) -> str:
 
 
 def fetch_browser(url: str, allowed: Callable[[str], bool] | None = None) -> str:
+    with runtime.browser_slot():
+        return _fetch_browser(url, allowed=allowed)
+
+
+def _fetch_browser(url: str, allowed: Callable[[str], bool] | None = None) -> str:
     """`allowed` is checked for every request the page makes; the others are blocked. Service workers are blocked
     too, since their requests skip the check. ponytail: WebSockets aren't checked; route_web_socket if that matters."""
     from playwright.sync_api import sync_playwright

@@ -19,6 +19,7 @@ from app.config import settings
 from app.constraints import email_allowed
 from app.db import Notification, Run, SessionLocal, ToolRegistry
 from app.evidence import product_identity, resolve_product_ids
+from app.runtime import cached, bounded_map, measure
 
 
 class NonRetryableToolError(ValueError):
@@ -92,15 +93,21 @@ class SearchResult(BaseModel):
 
 def search_stores(args: SearchArgs, call: Call) -> SearchResult:
     offers, failed = [], []
-    for store in dict.fromkeys(args.stores):
+    def search_one(store):
         try:
-            found = stores.search_store(store, args.product)
-            observed_at = datetime.now(timezone.utc)
-            offers += [{**o, "observed_at": observed_at} for o in found]
-            if not found:
-                failed.append(StoreFailure(store=store, reason="no results found"))
+            def fetch():
+                with measure("store_fetch"):
+                    found = stores.search_store(store, args.product)
+                    at = datetime.now(timezone.utc)
+                    return [{**o, "observed_at": at} for o in found]
+            found = cached("listings", (store, args.product), fetch, ttl=60)
+            return found, None if found else StoreFailure(store=store, reason="no results found")
         except Exception as exc:  # one store being down or blocking us doesn't stop the others
-            failed.append(StoreFailure(store=store, reason=f"{type(exc).__name__}: {exc}"[:200]))
+            return [], StoreFailure(store=store, reason=f"{type(exc).__name__}: {exc}"[:200])
+    for found, failure in bounded_map(search_one, dict.fromkeys(args.stores), max_workers=3):
+        offers.extend(found)
+        if failure:
+            failed.append(failure)
     if not offers:
         raise RuntimeError("No store returned results: " + "; ".join(f"{f.store}: {f.reason}" for f in failed))
     return SearchResult(product=args.product, offers=offers, failed=failed)
@@ -236,7 +243,11 @@ def price(args: PriceArgs, call: Call) -> PriceResult:
             offers, failed = found.offers, found.failed
         except RuntimeError as exc:  # no store found anything: the candidate's own offer still stands
             offers, failed = [], [StoreFailure(store="all", reason=str(exc)[:200])]
-        same = {o.url: o for o in [candidate] + same_product(candidate, offers)}
+        # A fresh observation of the exact same listing replaces its older price,
+        # including price increases; a shared URL alone cannot identify a configuration.
+        current = next((o for o in offers if o.url == candidate.url
+                        and product_identity(o.name) == product_identity(candidate.name)), candidate)
+        same = {o.url: o for o in [current] + same_product(candidate, offers)}
         same = {url: o.model_copy(update={"product_id": candidate.product_id}) for url, o in same.items()}
         prices.append(CandidatePrice(name=candidate.name, searched_for=query, offers=len(same), failed=failed,
                                      product_id=candidate.product_id, matched_offers=list(same.values()),
