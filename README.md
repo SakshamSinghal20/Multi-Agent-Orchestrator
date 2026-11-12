@@ -115,3 +115,23 @@ Needs Postgres running. Tests drop and rebuild their own `orchestrator_test` dat
 ```bash
 cd backend && pytest
 ```
+
+## Evidence and evaluations (Part 1)
+
+New research results include application-owned product IDs, source excerpts and UTC retrieval timestamps. Retailer offers keep their own prices and observation times; offers accepted by the price agent share the candidate's identity. Identity normalization preserves configuration tokens. It deliberately does not merge ambiguous series names or infer missing capacities.
+
+Specifications with the same conservative identity share evidence. New plans run price before specs/reviews, passing confirmed same-product aliases to both. A URL alone cannot merge configurations: the matched listing title must agree too. Different source values remain visible as a conflict and the comparison value becomes `unknown`. Reviews need a quote found in the supplied source text. Search snippets are labeled separately from fetched pages. The final recommendation rechecks named-model constraints and only describes specifications backed by saved evidence. Legacy results remain readable, but missing provenance is marked for review rather than assigned invented timestamps. All metadata is saved in the existing JSONB results; no migration is required.
+
+Expand **Source evidence** on the recommendation or a runner-up to inspect claims, quotes, source links and retrieval times. The automated consistency status checks traceability and constraints, not whether a source is trustworthy or a paraphrase is factually correct. Conflicting values, missing evidence and unknown offer times remain explicit concerns.
+
+The evaluation pack has 18 labeled goals. With the API and worker running, from `backend/`:
+
+```powershell
+..\.venv-qa\Scripts\python.exe -m app.evaluate --case headphone-named --output eval-results
+..\.venv-qa\Scripts\python.exe -m app.evaluate --output eval-results
+..\.venv-qa\Scripts\python.exe -m app.evaluate --manual eval-results/manual_claims.csv
+```
+
+Use your configured Python environment if it has a different name. Reusing the output folder resumes saved run IDs. The default timeout is 30 minutes per case. Every bundled goal forbids email, and the runner never approves email or other side-effect pauses. JSON and Markdown summaries distinguish completed workflows, recommendations, constraint failures, expected abstentions and infrastructure failures. A CSV provides source claims for manual review; citation accuracy stays unmeasured until a reviewer supplies judgments. See [the evaluation guide](backend/evals/README.md) for metric definitions and limitations.
+
+Tests fake the LLM, search and retailers. Passing them does not establish live recommendation accuracy. Run the live evaluation pack and inspect its manual sample before reporting new quality or latency numbers.
