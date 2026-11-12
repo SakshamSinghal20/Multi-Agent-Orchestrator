@@ -2,6 +2,8 @@
 
 import json
 import re
+import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -17,11 +19,14 @@ from app.constraints import constrain_requirements
 from app.schemas import Criterion, Needs, Requirements
 from app.stores import short_name
 from app.evidence import Evidence, Verification, capture_evidence, normalize, product_identity, resolve_product_ids, valid_evidence
+from app.runtime import SourceText, source_time, measure, current_session
+from app.followup import BudgetExhausted, current_budget, model_budget, charge_model_call, model_timeout
 
 if TYPE_CHECKING:
     from app.tools import Call
 
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
+MODEL_LOCK = threading.Lock()
 
 
 def prompt(name: str) -> str:
@@ -32,15 +37,24 @@ def ask_llm(schema: type[BaseModel], system: str, human: str):
     """One structured LLM call. reasoning=False turns thinking off and num_ctx/client_kwargs bound memory and time
     (ChatOllama options). With thinking off, Ollama doesn't enforce the json_schema format, so the schema is also in
     the instructions, and a reply that doesn't fit it is shown back to the model with the error, once."""
-    llm = (init_chat_model(settings.llm_model, temperature=0, reasoning=False, num_ctx=8192,
-                           client_kwargs={"timeout": 300})
-           .with_structured_output(schema, method="json_schema"))
     messages = [SystemMessage(f"{system}\n\nThe reply's JSON schema:\n{json.dumps(schema.model_json_schema())}"),
                 HumanMessage(human)]
+    def invoke(messages):
+        with measure("model_wait"):
+            MODEL_LOCK.acquire()
+        try:
+            charge_model_call()
+            with measure("llm"):
+                llm = (init_chat_model(settings.llm_model, temperature=0, reasoning=False, num_ctx=8192,
+                                      client_kwargs={"timeout": model_timeout()})
+                       .with_structured_output(schema, method="json_schema"))
+                return llm.invoke(messages)
+        finally:
+            MODEL_LOCK.release()
     try:
-        return llm.invoke(messages)
+        return invoke(messages)
     except OutputParserException as exc:
-        return llm.invoke(messages + [AIMessage(exc.llm_output or ""), HumanMessage(
+        return invoke(messages + [AIMessage(exc.llm_output or ""), HumanMessage(
             f"That reply doesn't fit the JSON schema: {str(exc).splitlines()[0][:400]}\n"
             "Reply again with only the JSON object, exactly in the schema's shape.")])
 
@@ -107,7 +121,8 @@ def extract_requirements(goal: str) -> Requirements:
         # It never asks a small model to reconstruct citations or numeric guide targets.
         criteria = selected_criteria(found, evidence, needs)
         criteria = [c.model_copy(update={"evidence": capture_evidence(
-            "requirements", c.evidence_quote, c.source_url, c.evidence_quote, guides[c.source_url], at)}) for c in criteria]
+            "requirements", c.evidence_quote, c.source_url, c.evidence_quote, guides[c.source_url],
+            source_time(guides[c.source_url], at))}) for c in criteria]
         return needs.model_copy(update={"criteria": criteria,
                                        "criteria_error": None if criteria else "the guides gave no usable criteria"})
     except Exception as exc:
@@ -180,7 +195,7 @@ def search_snippets(query: str, n: int = 4, subject: str = "") -> dict[str, str]
     """{url: "title: snippet"} of the top results, or nothing if the search fails."""
     try:
         relevant = [r for r in web.search(query, n=max(n, 8)) if web.relevant_result(r, subject or query)]
-        return {r["url"]: f"{r['title']}: {r['snippet']}" for r in relevant[:n]}
+        return {r["url"]: SourceText(f"{r['title']}: {r['snippet']}", source_time(r), "snippet") for r in relevant[:n]}
     except Exception:
         return {}
 
@@ -224,6 +239,20 @@ class ProductSpecs(BaseModel):
 
 class SpecsResult(BaseModel):
     products: list[ProductSpecs]
+    followups: list["FollowupResult"] = Field(default_factory=list)
+
+
+class FollowupResult(BaseModel):
+    product_id: str
+    criterion: str
+    status: Literal["resolved", "conflicting", "unknown", "failed", "budget_exhausted"]
+    reason: str = ""
+    searches: int = 0
+    model_calls: int = 0
+    elapsed_seconds: float = 0
+
+
+SpecsResult.model_rebuild()
 
 
 def supported_spec(spec: FoundSpec, sources: dict[str, str]) -> Spec | None:
@@ -254,29 +283,17 @@ def specs(args: SpecsArgs, call: "Call") -> SpecsResult:
     focus = [w for name in wanted for w in re.findall(r"[A-Za-z]{3,}", name)]
     products = []
     identities = product_ids(call)
+    original_sources = {}
     for product in shortlist(call):
         identity = identities[product["name"]]
-        sources = {product["url"]: f"Store listing: {product['name']}\n{read_page(product['url'], focus)}"}
+        page = read_page(product['url'], focus)
+        sources = {product["url"]: SourceText(f"Store listing: {product['name']}\n{page}", source_time(page))}
         sources |= {url: text for url, text in search_snippets(f"{short_name(product['name'])} specifications",
                                                             subject=source_subject(product, call)).items()
                     if url not in sources}
-        at = datetime.now(timezone.utc)
-        found = ask_llm(FoundSpecs, prompt("specs"), f"Product:\n{product['name']}\n\nCriteria:\n"
-                        + "\n".join(f"- {name}" for name in wanted) + f"\n\n{sources_text(sources)}").specs
-        # Only values that cite one of the sources above; anything else the model made up.
-        cited: dict[str, list[Spec]] = {}
-        for s in found:
-            supported = supported_spec(s, sources)
-            if supported is None:
-                continue
-            record = capture_evidence(identity, supported.value, supported.source_url, supported.evidence_quote,
-                                      sources[supported.source_url], at,
-                                      "page" if supported.source_url == product["url"] else "snippet")
-            if record:
-                cited.setdefault(s.criterion.casefold(), []).append(supported.model_copy(
-                    update={"evidence": [record], "status": "supported"}))
-        products.append(ProductSpecs(name=product["name"], product_id=identity, specs=[
-            merge_specs(name, cited.get(name.casefold(), [])) for name in wanted]))
+        original_sources[product["name"]] = sources
+        products.append(ProductSpecs(name=product["name"], product_id=identity,
+                                     specs=extract_specs(product["name"], identity, wanted, sources)))
     # Facts belong to a configuration, not a retailer. Preserve conflicting values.
     for identity in {p.product_id for p in products}:
         group = [p for p in products if p.product_id == identity]
@@ -284,7 +301,80 @@ def specs(args: SpecsArgs, call: "Call") -> SpecsResult:
                   for name in wanted]
         for p in group:
             p.specs = shared
-    return SpecsResult(products=products)
+    followups = refine_specs(products, call, original_sources)
+    return SpecsResult(products=products, followups=followups)
+
+
+def extract_specs(name: str, identity: str, wanted: list[str], sources: dict[str, str]) -> list[Spec]:
+    found = ask_llm(FoundSpecs, prompt("specs"), f"Product:\n{name}\n\nCriteria:\n"
+                    + "\n".join(f"- {n}" for n in wanted) + f"\n\n{sources_text(sources)}").specs
+    at = datetime.now(timezone.utc)
+    cited: dict[str, list[Spec]] = {}
+    for s in found:
+        supported = supported_spec(s, sources)
+        if supported is None:
+            continue
+        source = sources[supported.source_url]
+        record = capture_evidence(identity, supported.value, supported.source_url, supported.evidence_quote,
+                                  source, source_time(source, at), getattr(source, "source_kind", "page"))
+        if record:
+            cited.setdefault(s.criterion.casefold(), []).append(supported.model_copy(
+                update={"evidence": [record], "status": "supported"}))
+    return [merge_specs(n, cited.get(n.casefold(), [])) for n in wanted]
+
+
+def refine_specs(products: list[ProductSpecs], call: "Call", original_sources: dict) -> list[FollowupResult]:
+    if current_session() is None:
+        return []  # additional research requires an invocation scope with shared limits
+    budget = current_budget()
+    requirements = {c["name"].casefold(): c for c in (call.requirements or {}).get("criteria", [])}
+    pending, seen = [], set()
+    for product in products:
+        for spec in product.specs:
+            key = (product.product_id, spec.criterion.casefold())
+            if spec.status in {"unknown", "conflicting"} and key not in seen:
+                seen.add(key)
+                priority = 0 if requirements.get(key[1], {}).get("advisory") is False else 1
+                pending.append((priority, product, spec))
+    reports = []
+    for _, product, spec in sorted(pending, key=lambda item: item[0]):
+        started = time.monotonic()
+        before = (budget.searches, budget.model_calls)
+        status, reason = "unknown", "No usable additional evidence"
+        try:
+            budget.search()
+            with measure("followup"):
+                query = f"{short_name(product.name)} {spec.criterion} official manufacturer specifications"
+                results = web.search(query, n=5)
+                hits = [r for r in results if web.relevant_result(r, source_subject({"name": product.name}, call))]
+                hits.sort(key=lambda r: not bool(re.search(r"official|manufacturer|support|specifications", r.get("title", ""), re.I)))
+                sources = dict(original_sources[product.name])
+                if hits:
+                    budget.check()
+                    hit = hits[0]
+                    text = read_page(hit["url"], re.findall(r"[A-Za-z]{3,}", spec.criterion), limit=4000)
+                    if text:
+                        sources[hit["url"]] = text
+                        budget.check()
+                        # The real model charges every invoke, including a schema repair.
+                        with model_budget(budget):
+                            additional = extract_specs(product.name, product.product_id, [spec.criterion], sources)[0]
+                        merged = merge_specs(spec.criterion, [spec, additional])
+                        for alias in products:
+                            if alias.product_id == product.product_id:
+                                alias.specs = [merged if s.criterion.casefold() == spec.criterion.casefold() else s for s in alias.specs]
+                        status = "resolved" if merged.status == "supported" else merged.status
+                        reason = "" if status == "resolved" else "Sources still disagree" if status == "conflicting" else "No usable additional evidence"
+        except BudgetExhausted as exc:
+            status, reason = "budget_exhausted", str(exc)
+        except Exception as exc:
+            status, reason = "failed", f"{type(exc).__name__}: {exc}"[:200]
+        reports.append(FollowupResult(product_id=product.product_id, criterion=spec.criterion, status=status,
+            reason=reason, searches=budget.searches - before[0], model_calls=budget.model_calls - before[1],
+            elapsed_seconds=time.monotonic() - started))
+        if status == "budget_exhausted":
+            break
+    return reports
 
 
 def merge_specs(criterion: str, specs: list[Spec]) -> Spec:
@@ -364,7 +454,7 @@ def review(args: ReviewArgs, call: "Call") -> ReviewResult:
             for point in points:
                 quote = point.evidence_quote or point.point
                 e = capture_evidence(identity, point.point, point.source_url, quote,
-                                     sources.get(point.source_url, ""), at,
+                                     sources.get(point.source_url, ""), source_time(sources.get(point.source_url), at),
                                      "page" if point.source_url in pages else "snippet")
                 if e:
                     result.append(Point(point=point.point, source_url=point.source_url, evidence_quote=quote, evidence=e))
