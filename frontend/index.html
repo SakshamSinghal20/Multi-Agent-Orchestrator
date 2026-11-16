@@ -235,6 +235,33 @@
   .turn p { white-space:pre-wrap; }
   .revision pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; }
   .workspace-panel .actions { flex-wrap:wrap; }
+  .workspace-tools { min-height:0; padding-top:100px; padding-bottom:32px; }
+  #history-section { padding-top:24px; }
+  .workspace-tools h2 { margin-bottom:12px; }
+  .history-list { list-style:none; padding:0; }
+  .history-list li { padding:14px 0; border-top:1px solid var(--line); }
+  .history-list a { display:block; overflow-wrap:anywhere; }
+  .comparison-panel { max-width:1280px; }
+  #comparison-options { display:flex; flex-wrap:wrap; gap:8px 24px; border:0; padding:0; margin:20px 0; }
+  #comparison-options legend { width:100%; }
+  #comparison-options label { display:flex; align-items:center; gap:10px; min-height:44px; margin:0; }
+  #comparison-options input { width:20px; height:20px; accent-color:var(--marigold); }
+  .comparison-scroll { overflow-x:auto; border:1px solid var(--line); border-radius:12px; }
+  #comparison-table { border-collapse:collapse; width:100%; font-size:15px; table-layout:fixed; min-width:680px; }
+  #comparison-table caption { text-align:left; padding:16px; color:var(--dim); }
+  #comparison-table th, #comparison-table td { text-align:left; vertical-align:top; padding:18px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+  #comparison-table thead th { background:var(--deep); font-weight:600; }
+  #comparison-table th:first-child { width:150px; }
+  #comparison-table p { margin:0 0 10px; }
+  #comparison-table .source-evidence { font-size:14px; }
+  #comparison-table [data-state="conflicting"] { color:var(--marigold); }
+  #email-body { max-height:none; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+  #email-preview { user-select:text; cursor:auto; }
+  #email-preview dl { display:grid; grid-template-columns:max-content 1fr; gap:8px 16px; }
+  #email-preview dd { margin:0; overflow-wrap:anywhere; }
+  ::selection { color:var(--night); background:var(--glacier); }
+  input, textarea { caret-color:var(--marigold); }
+  .workspace-panel button { transition:background .2s,color .2s; }
   @media(max-width:600px) { .fields { grid-template-columns:1fr; } .workspace-panel button { min-height:44px; } }
 </style>
 </head>
@@ -251,6 +278,23 @@
 </header>
 
 <main>
+  <section id="account-panel" class="chapter workspace-panel workspace-tools" aria-labelledby="account-heading">
+    <h2 id="account-heading">Your workspace</h2>
+    <p id="account-status" class="hint" role="status">Checking workspace access…</p>
+    <form id="login-form" hidden><div class="fields">
+      <div><label for="login-username">Username</label><input id="login-username" name="username" autocomplete="username" required></div>
+      <div><label for="login-password">Password</label><input id="login-password" name="password" type="password" autocomplete="current-password" required></div>
+    </div><div class="form-row"><button id="login-button" type="submit">Sign in</button></div></form>
+    <button id="logout-button" type="button" class="ghost" hidden>Sign out</button>
+    <p id="account-error" class="error" role="alert"></p>
+  </section>
+  <section id="history-section" class="chapter workspace-panel workspace-tools" aria-labelledby="history-heading" hidden>
+    <details><summary id="history-heading">Run history</summary>
+      <form id="history-form"><label for="history-query">Search past requests</label><input id="history-query" type="search" maxlength="200" placeholder="Product, budget, or request">
+      <div class="form-row"><button id="history-search" type="submit">Search history</button></div></form>
+      <p id="history-status" class="hint" role="status"></p><p id="history-error" class="error" role="alert"></p><ul id="history-list" class="history-list"></ul>
+    </details>
+  </section>
   <section class="hero" data-shot="hero">
     <h1 id="headline" class="split"></h1>
     <p class="lede">Tell the team what you need and what you can spend. They read buying guides, compare Indian stores, check specs and reviews, argue it out, and recommend one. You approve the plan before they start and the email before it goes out.</p>
@@ -270,7 +314,7 @@
 
   <section class="chapter workspace-panel" aria-labelledby="profile-heading">
     <details id="profile-panel"><summary id="profile-heading">Saved preferences</summary>
-    <p class="hint">One local profile on this installation. No accounts. Conversation changes apply only to their run; save preferences here for future requests.</p>
+    <p class="hint">Save preferences for future requests. Conversation changes apply only to their run.</p>
     <form id="profile-form"><div class="fields">
       <div><label for="profile-budget">Budget (₹, optional)</label><input id="profile-budget" type="number" min="1" step="any"></div>
       <div><label for="profile-preferred">Preferred brands (comma separated)</label><input id="profile-preferred"></div>
@@ -285,6 +329,8 @@
       <p id="run-goal" class="goal-quote"></p>
       <p class="muted">Started <span id="run-created"></span></p>
       <p id="run-error" class="error" hidden></p>
+      <div class="form-row"><button id="cancel-run" type="button" class="ghost" hidden>Cancel run</button></div>
+      <p id="cancel-status" class="hint" role="status"></p><p id="cancel-error" class="error" role="alert"></p>
       <p id="planning-note" class="glass waiting-note" hidden>The requirement agent is reading buying guides to work out what matters. This takes a couple of minutes.</p>
       <div id="plan-requirements"></div>
     </section>
@@ -323,6 +369,13 @@
     </section>
 
 
+    <section id="comparison-section" class="chapter workspace-panel comparison-panel" aria-labelledby="comparison-heading" hidden>
+      <h2 id="comparison-heading">Compare candidates</h2>
+      <p class="hint">Choose two or three products. Compare saved results and inspect the source excerpts beside each claim. Scroll across the table on smaller screens.</p>
+      <fieldset id="comparison-options"><legend>Products to compare</legend></fieldset>
+      <p id="comparison-status" class="hint" role="status"></p>
+      <div id="comparison-scroll" class="comparison-scroll" role="region" aria-label="Product comparison" tabindex="0"><table id="comparison-table"></table></div>
+    </section>
     <section id="conversation-section" class="chapter workspace-panel" aria-labelledby="conversation-heading">
       <h2 id="conversation-heading">Discuss this recommendation</h2>
       <a id="parent-run" hidden>Open the previous run and its results</a>
@@ -345,6 +398,14 @@
           <h2 id="approval-heading">Approve this step</h2>
           <p>It needs your approval before it runs: <strong id="approval-step"></strong></p>
           <details><summary>What it will use</summary><pre id="approval-payload"></pre></details>
+          <section id="email-preview" hidden aria-labelledby="email-preview-heading">
+            <h3 id="email-preview-heading">Email to send</h3>
+            <p class="hint">Review the exact recipient, subject, and message before approving.</p>
+            <dl><dt>To</dt><dd id="email-to"></dd><dt>Subject</dt><dd id="email-subject"></dd></dl>
+            <pre id="email-body"></pre><p id="email-preview-status" class="hint" role="status"></p>
+            <button id="email-preview-reload" type="button" class="ghost">Load email preview</button>
+            <p id="email-preview-error" class="error" role="alert"></p>
+          </section>
           <p class="gesture-hint">Fling right to approve, left to reject.</p>
           <div class="actions">
             <button id="approve-step" type="button" class="magnet">Approve and run</button>
@@ -453,7 +514,7 @@ function swipeable(card, { left, right, threshold = 130 }) {
   let startX = null, dx = 0, lastX = 0, lastT = 0, speed = 0;
   const place = () => { card.style.transform = `translateX(${dx}px) rotate(${dx * .05}deg)`; card.style.setProperty("--pull", Math.max(-1, Math.min(1, dx / threshold))); };
   card.addEventListener("pointerdown", (e) => {
-    if (e.button || e.target.closest("button, a, summary, pre, textarea")) return;
+    if (e.button || e.target.closest("button, a, summary, pre, textarea, #email-preview")) return;
     startX = lastX = e.clientX; lastT = e.timeStamp; dx = speed = 0;
     card.setPointerCapture(e.pointerId);
     card.classList.add("dragging");
@@ -556,8 +617,11 @@ addEventListener("pointerdown", (e) => { if (!e.target.closest("button, a, texta
 // ---------- the run ----------
 
 async function api(path, options = {}) {
-  const res = await fetch(`/api/v1${path}`, { headers: { "Content-Type": "application/json" }, ...options });
+  const session = accountEpoch;
+  const res = await fetch(`/api/v1${path}`, { credentials: "same-origin", headers: { "Content-Type": "application/json" }, ...options });
   const body = await res.json().catch(() => ({}));
+  if (session !== accountEpoch) throw Object.assign(new Error("Workspace session changed. Retry in the current workspace."), {staleSession:true});
+  if (res.status === 401 && session === accountEpoch && !path.startsWith("/auth/")) showSignedOut();
   if (!res.ok) throw Object.assign(new Error(body.error?.message || `Request failed (${res.status})`), { status: res.status });
   return body;
 }
@@ -585,6 +649,7 @@ $("goal-form").addEventListener("submit", async (event) => {
 
 function watch(id) {
   clearTimeout(timer);
+  resetPart4Run();
   runId = id;
   resetConversation();
   lastSequence = 0;
@@ -597,10 +662,24 @@ function watch(id) {
   ["plan-section", "report-section", "approval-section"].forEach(s => { $(s).hidden = true; });
   $("run").hidden = false;
   $("hud").hidden = false;
+  connectRunStream(id);
   poll();
 }
 
+let activePoll = null;
 async function poll() {
+  if (!runId) return;
+  if (activePoll?.id === runId && activePoll.session === accountEpoch && activePoll.epoch === runEpoch) { activePoll.again = true; return activePoll.promise; }
+  const job = { id: runId, session:accountEpoch, epoch:runEpoch, again: false };
+  activePoll = job;
+  job.promise = pollOnce(job).finally(() => {
+    if (activePoll !== job) return;
+    activePoll = null;
+    if (job.again && job.id === runId && job.session === accountEpoch && job.epoch === runEpoch && !FINAL.has(currentRun?.status)) poll();
+  });
+  return job.promise;
+}
+async function pollOnce(job) {
   clearTimeout(timer);
   timer = null;
   const id = runId;
@@ -610,18 +689,21 @@ async function poll() {
       api(`/runs/${id}/events?after_sequence=${lastSequence}`),
       api(`/runs/${id}/plan`).catch(err => { if (err.status === 404) return null; throw err; }),
     ]);
-    if (id !== runId) return;  // a newer run was started meanwhile
+    if (id !== runId || job.session !== accountEpoch || job.epoch !== runEpoch) return;
     $("conn").hidden = true;
     renderRun(run, plan);
     if (conversationRun !== id) { conversationRun = id; refreshConversation(); }
     renderPlan(plan, run);
     renderReport(plan?.steps.find(s => s.tool === "agent.decision")?.result);
+    renderComparison(plan);
     renderApproval(plan, run);
     renderSky(plan, run);
     events.forEach(renderEvent);
-    if (FINAL.has(run.status)) return;
+    if (FINAL.has(run.status)) { closeRunStream(); return; }
   } catch (err) {
-    if (err.status === 404 || err.status === 422) { showStatus("Run not found", "bad", "NOT FOUND"); return; }
+    if (id !== runId || job.session !== accountEpoch || job.epoch !== runEpoch || err.staleSession) return;
+    if (err.status === 401) { showSignedOut(); return; }
+    if (err.status === 404 || err.status === 422) { closeRunStream(); showStatus("Run not found", "bad", "NOT FOUND"); return; }
     $("conn").hidden = false;
   }
   timer = setTimeout(poll, 1500);
@@ -653,6 +735,7 @@ function renderRun(run, plan) {
   $("run-error").hidden = !run.error;
   $("run-error").textContent = run.error || "";
   $("planning-note").hidden = !!plan?.requirements || !["CREATED", "PLANNING"].includes(run.status);
+  $("cancel-run").hidden = FINAL.has(run.status);
 }
 
 // The pill jumps to whatever needs the operator, or to the newest result.
@@ -846,6 +929,7 @@ function stack(deck) {
 function renderApproval(plan, run) {
   const step = plan?.steps.find(s => s.status === "AWAITING_APPROVAL");
   $("approval-section").hidden = run.status !== "AWAITING_APPROVAL" || !step;
+  syncEmailPreview(run.status === "AWAITING_APPROVAL" ? step : null, run);
   if (!step) return;
   $("approval-step").textContent = `${step.summary} (${step.tool})`;
   // What the step works on: its arguments, plus the results of the steps it depends on (e.g. the ranked offers).
@@ -871,15 +955,25 @@ function renderSky(plan, run) {
 
 async function decide(path, decision, errorId, buttons) {
   if (!currentRun) return;
+  const id = runId;
   $(errorId).textContent = "";
+  const extras = {};
+  if (decision === "approve" && emailTarget) {
+    const digest = emailApprovalDigest();
+    if (!digest) { $(errorId).textContent = "Load and review the current email preview before approving."; return; }
+    extras.preview_digest = digest;
+  }
   buttons.forEach(id => { $(id).disabled = true; });
   try {
-    await api(path, { method: "POST", body: JSON.stringify({ decision, expected_version: currentRun.state_version }) });
-    await poll();
+    await api(path, { method: "POST", body: JSON.stringify({ decision, expected_version: currentRun.state_version, ...extras }) });
+    if (id === runId) await poll();
   } catch (err) {
-    $(errorId).textContent = err.message;
+    if (id === runId) {
+      $(errorId).textContent = err.message;
+      if (err.status === 409) { clearEmailPreview(); await poll(); }
+    }
   } finally {
-    buttons.forEach(id => { $(id).disabled = false; });
+    if (id === runId) buttons.forEach(button => { $(button).disabled = button === "approve-step" && !!emailTarget && !emailApprovalDigest(); });
   }
 }
 
@@ -904,9 +998,264 @@ function renderEvent(event) {
   $("events").append(li);
 }
 
+// ---------- history, comparison, and account ----------
+let historyEpoch = 0, accountEpoch = 0, runEpoch = 0, runStream = null;
+let comparisonKey = null, comparisonProducts = [], comparisonSelected = new Set();
+let emailTarget = null, emailPreview = null, emailEpoch = 0;
+const displayTime = (value, fallback) => {
+  const date = value ? new Date(value) : null;
+  return date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : fallback;
+};
+function closeRunStream() { if (runStream) runStream.close(); runStream = null; }
+function connectRunStream(id) {
+  closeRunStream();
+  if (typeof EventSource === "undefined") return;
+  try {
+    const stream = new EventSource(`/api/v1/runs/${encodeURIComponent(id)}/stream`);
+    runStream = stream;
+    const update = () => { if (runStream === stream && runId === id) poll(); };
+    stream.onmessage = update;
+    ["progress", "update", "run", "state"].forEach(name => stream.addEventListener(name, update));
+    // Regular polling remains active when a proxy or browser cannot keep this stream open.
+  } catch (_) { closeRunStream(); }
+}
+function clearEmailPreview() {
+  emailEpoch++; emailPreview = null;
+  ["email-to", "email-subject", "email-body", "email-preview-error"].forEach(id => { $(id).textContent = ""; });
+  $("email-preview-status").textContent = "Load the current message to review it.";
+  $("approve-step").disabled = !!emailTarget;
+  $("email-preview-reload").disabled = false;
+}
+function resetPart4Run() {
+  runEpoch++;
+  closeRunStream(); comparisonKey = null; comparisonProducts = []; comparisonSelected = new Set();
+  $("comparison-section").hidden = true; $("comparison-table").replaceChildren();
+  emailTarget = null; clearEmailPreview(); $("email-preview").hidden = true;
+  $("cancel-error").textContent = ""; $("cancel-status").textContent = "";
+  $("cancel-run").disabled = false;
+}
+async function loadHistory() {
+  const epoch = ++historyEpoch;
+  $("history-error").textContent = ""; $("history-status").textContent = "Loading run history…";
+  try {
+    const runs = await api(`/runs?q=${encodeURIComponent($("history-query").value.trim())}`);
+    if (epoch !== historyEpoch) return;
+    $("history-list").replaceChildren();
+    for (const run of runs) {
+      const item = el("li"), link = el("a", run.goal);
+      link.href = `?run=${encodeURIComponent(run.id)}`;
+      link.addEventListener("click", event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault(); history.replaceState(null, "", link.href); watch(run.id);
+      });
+      item.append(link, el("span", `${run.status} · ${displayTime(run.created_at, "Start time unavailable")}`, "hint"));
+      $("history-list").append(item);
+    }
+    $("history-status").textContent = runs.length ? `${runs.length} saved run${runs.length === 1 ? "" : "s"}` : "No matching runs. Start a request or change your search.";
+  } catch (err) { if (epoch === historyEpoch) { $("history-error").textContent = err.message; $("history-status").textContent = "Search again to retry."; } }
+}
+async function cancelRun() {
+  if (!currentRun || FINAL.has(currentRun.status)) return;
+  const id = runId, epoch=runEpoch, version = currentRun.state_version;
+  $("cancel-run").disabled = true; $("cancel-error").textContent = "";
+  try {
+    await api(`/runs/${id}/cancel`, {method:"POST",body:JSON.stringify({expected_version:version})});
+    if (id === runId && epoch===runEpoch) { $("cancel-status").textContent = "Cancellation requested."; await poll(); loadHistory(); }
+  } catch (err) {
+    if (id === runId && epoch===runEpoch) { $("cancel-error").textContent = err.message; if (err.status === 409) await poll(); }
+  } finally { if (id === runId && epoch===runEpoch) $("cancel-run").disabled = false; }
+}
+function syncEmailPreview(step, run) {
+  const next = step?.tool === "notify.email" ? {run:runId,version:run.state_version,step:step.id || step.step_key} : null;
+  if (JSON.stringify(next) !== JSON.stringify(emailTarget)) { emailTarget = next; clearEmailPreview(); }
+  $("email-preview").hidden = !emailTarget;
+  $("approve-step").disabled = !!emailTarget && !emailApprovalDigest();
+}
+function emailApprovalDigest() {
+  return emailTarget && emailPreview && emailTarget.run === runId && emailTarget.version === currentRun?.state_version
+    && emailPreview.step_id === emailTarget.step ? emailPreview.digest : null;
+}
+async function refreshEmailPreview() {
+  if (!emailTarget) return;
+  clearEmailPreview();
+  const target = emailTarget, epoch = emailEpoch;
+  $("email-preview-reload").disabled = true; $("email-preview-status").textContent = "Loading exact email…";
+  try {
+    const preview = await api(`/runs/${target.run}/email-preview`);
+    if (epoch !== emailEpoch || emailTarget !== target || runId !== target.run) return;
+    if (preview.step_id !== target.step || !preview.digest) throw new Error("The pending email changed. Refresh the run and load its preview again.");
+    emailPreview = preview;
+    $("email-to").textContent = preview.to; $("email-subject").textContent = preview.subject; $("email-body").textContent = preview.body;
+    $("email-preview-status").textContent = "This is the exact message attached to your approval.";
+    $("approve-step").disabled = !emailApprovalDigest();
+  } catch (err) { if (epoch === emailEpoch) { $("email-preview-error").textContent = err.message; $("email-preview-status").textContent = "Load the preview again to retry."; } }
+  finally { if (epoch === emailEpoch) $("email-preview-reload").disabled = false; }
+}
+function comparisonData(plan) {
+  const results = Object.fromEntries((plan?.steps || []).filter(step => step.status === "COMPLETED" && step.result).map(step => [step.tool,step.result]));
+  const products = [];
+  const candidates=results["agent.research"]?.candidates || [], prices=results["agent.price"]?.prices || [];
+  const fullTitle=name=>(String(name || "").toLowerCase().match(/[a-z]+|\d+/g) || []).join(" ");
+  const listing=offer=>offer.url && offer.name ? `${offer.url}\n${fullTitle(offer.name)}` : null;
+  const canonical=new Map();
+  for(const price of prices) {
+    const original=candidates.find(candidate=>candidate.name===price.name);
+    if(!original || !price.product_id)continue;
+    const matched=new Set((price.matched_offers || []).map(listing).filter(Boolean));
+    if(!listing(original) || !matched.has(listing(original)))continue;
+    // These aliases passed the backend's same-product check. A URL alone never links configurations.
+    for(const candidate of candidates) if(matched.has(listing(candidate))) canonical.set(candidate.product_id || `name:${candidate.name}`,price.product_id);
+  }
+  const resolved=product=>{
+    const id=canonical.get(product.product_id || `name:${product.name}`);
+    return id ? {...product,product_id:id} : product;
+  };
+  const keyOf = product => product.product_id || `name:${product.name}`;
+  function entry(product) {
+    // An explicit conflicting identity never falls back to a name match.
+    let found = products.find(item => item.key === keyOf(product));
+    if (!found && product.product_id) found = products.find(item => !item.product_id && item.name === product.name);
+    if (!found && !product.product_id) found = products.find(item => item.name === product.name);
+    if (!found) { found = {key:keyOf(product),name:product.name,product_id:product.product_id,specs:[],pros:[],cons:[]}; products.push(found); }
+    if (product.product_id && !found.product_id) { found.product_id = product.product_id; found.key = keyOf(product); }
+    return found;
+  }
+  for (const original of candidates) {const product=resolved(original),item=entry(product); item.offer=product; item.research=product; }
+  const offersByProduct=new Map();
+  for (const price of prices) {
+    const item=entry(resolved(price)), offers=offersByProduct.get(item) || [];
+    offers.push(...(price.matched_offers || []),price.cheapest); offersByProduct.set(item,offers);
+  }
+  for(const [item,offers] of offersByProduct) {
+    const freshest=new Map();
+    for(const offer of offers.filter(Boolean)) {
+      if(typeof offer.price_inr!=="number" || !Number.isFinite(offer.price_inr) || offer.price_inr<=0)continue;
+      const key=listing(offer) || `unlisted:${freshest.size}`;
+      const previous=freshest.get(key),time=value=>Number.isFinite(Date.parse(value || ""))?Date.parse(value):0;
+      if(!previous || time(offer.observed_at)>=time(previous.observed_at))freshest.set(key,offer);
+    }
+    item.offer=[...freshest.values()].sort((a,b)=>a.price_inr-b.price_inr)[0];
+  }
+  for (const product of results["agent.specs"]?.products || []) entry(resolved(product)).specs=product.specs || [];
+  for (const product of results["agent.review"]?.products || []) Object.assign(entry(resolved(product)),{pros:product.pros || [],cons:product.cons || [],rating:product.rating,rating_count:product.rating_count});
+  const decision=results["agent.decision"];
+  for (const product of decision ? [decision.pick,...(decision.runners_up || [])].filter(Boolean) : []) {
+    const item=entry(resolved(product)); item.decision=product; if (!item.offer) item.offer=product;
+  }
+  return products;
+}
+function renderComparison(plan) {
+  const key=JSON.stringify([runId,plan?.steps?.map(step=>[step.tool,step.status,step.result])]);
+  if (comparisonKey === key) return;
+  const first=comparisonKey === null; comparisonKey=key; comparisonProducts=comparisonData(plan);
+  comparisonSelected=new Set([...comparisonSelected].filter(key=>comparisonProducts.some(product=>product.key===key)));
+  if (first || !comparisonSelected.size) comparisonProducts.slice(0,3).forEach(product=>comparisonSelected.add(product.key));
+  $("comparison-section").hidden=comparisonProducts.length < 2;
+  const options=$("comparison-options"); options.replaceChildren(el("legend","Products to compare"));
+  for (const product of comparisonProducts) {
+    const label=el("label"), input=el("input"); input.type="checkbox"; input.checked=comparisonSelected.has(product.key); input.value=product.key;
+    input.addEventListener("change",()=>{
+      if(input.checked && comparisonSelected.size>=3) input.checked=false;
+      if(input.checked) comparisonSelected.add(product.key); else comparisonSelected.delete(product.key);
+      renderComparisonTable();
+    });
+    label.append(input,el("span",product.name)); options.append(label);
+  }
+  renderComparisonTable();
+}
+function renderComparisonTable() {
+  const selected=comparisonProducts.filter(product=>comparisonSelected.has(product.key));
+  $("comparison-options").querySelectorAll("input").forEach(input=>{input.disabled=!input.checked && comparisonSelected.size>=3;});
+  $("comparison-status").textContent=selected.length < 2 ? "Select at least two products to compare." : `${selected.length} products selected. Prices reflect saved observations and may change.`;
+  $("comparison-scroll").hidden=selected.length < 2;
+  const table=$("comparison-table"); table.replaceChildren();
+  if(selected.length < 2) return;
+  table.append(el("caption","Saved product evidence"));
+  const head=el("thead"), titles=el("tr"), first=el("th","Compare"); first.scope="col"; titles.append(first);
+  for(const product of selected) {
+    const th=el("th",product.name); th.scope="col";
+    if(selected.filter(item=>item.name===product.name).length>1)th.append(el("p",product.product_id || "Identity unavailable","hint"));
+    titles.append(th);
+  } head.append(titles); table.append(head);
+  const body=el("tbody"); table.append(body);
+  const row=(label,render)=>{const tr=el("tr"),th=el("th",label);th.scope="row";tr.append(th);for(const product of selected){const cell=el("td");render(cell,product);tr.append(cell);}body.append(tr);};
+  row("Price",(cell,product)=>{
+    const offer=product.offer;
+    if(!offer || typeof offer.price_inr!=="number") {cell.append(el("p","Unknown"));return;}
+    const price=el(isWeb(offer.url)?"a":"span",`${rupees(offer.price_inr)}${offer.store?` on ${offer.store}`:""}`);
+    if(isWeb(offer.url)) Object.assign(price,{href:offer.url,target:"_blank",rel:"noopener noreferrer"});
+    cell.append(price,el("p",offer.observed_at?`Observed ${displayTime(offer.observed_at,"time unavailable")}`:"Observation time unavailable","hint"));
+  });
+  const criteria=[...new Set(selected.flatMap(product=>product.specs.map(spec=>spec.criterion)))];
+  if(!criteria.length) row("Specifications",cell=>cell.append(el("p","Unknown: no completed specification results.")));
+  for(const criterion of criteria) row(criterion,(cell,product)=>{
+    const spec=product.specs.find(item=>item.criterion===criterion),status=spec?.status || "unknown";
+    const state=el("p",status==="conflicting"?"Conflicting sources":status==="unknown"?"Unknown":"Supported by saved evidence"); state.dataset.state=status;
+    cell.append(state); if(spec?.value && spec.value!=="unknown")cell.append(el("p",spec.value));
+    if(spec) cell.append(renderEvidence({evidence:spec.evidence || []}));
+  });
+  for(const [field,label] of [["pros","Review strengths"],["cons","Review concerns"]]) row(label,(cell,product)=>{
+    if(!product[field].length) cell.append(el("p","Unknown: no saved review points."));
+    for(const point of product[field]) {cell.append(el("p",point.point));cell.append(renderEvidence({evidence:point.evidence?[point.evidence]:[]}));}
+  });
+  row("Store rating",(cell,product)=>cell.append(el("p",product.rating!=null?`${product.rating}/5${product.rating_count!=null?` from ${product.rating_count} ratings`:""}`:"Unknown")));
+  row("Recommendation",(cell,product)=>{
+    const choice=product.decision;
+    cell.append(el("p",choice?.why || "No completed decision for this product."));
+    if(choice) cell.append(renderEvidence(choice));
+  });
+}
+function showSignedOut() {
+  accountEpoch++; historyEpoch++; activePoll=null; closeRunStream(); clearTimeout(timer); runId=null; currentRun=null;
+  resetPart4Run(); resetConversation(); resetProfile(); $("run").hidden=true; $("hud").hidden=true;
+  $("run-goal").textContent=""; $("events").replaceChildren(); $("plan-steps").replaceChildren(); $("report-rest").replaceChildren();
+  $("history-list").replaceChildren(); $("history-section").hidden=true;
+  $("profile-panel").hidden=true; $("goal-form").hidden=true;
+  $("login-form").hidden=false; $("logout-button").hidden=true;
+  $("account-status").textContent="Sign in to open your workspace.";
+}
+async function loadAccount() {
+  const epoch=++accountEpoch;
+  try {
+    const account=await api("/auth/me"); if(epoch!==accountEpoch)return;
+    $("login-form").hidden=true; $("logout-button").hidden=account.mode!=="accounts";
+    $("account-status").textContent=account.mode==="accounts"?`Signed in as ${account.username}`:"Local workspace";
+    $("history-section").hidden=false; $("profile-panel").hidden=false; $("goal-form").hidden=false;
+    loadProfile(); loadHistory();
+    const initial=new URLSearchParams(location.search).get("run"); if(initial)watch(initial);
+  } catch(err) {
+    if(epoch!==accountEpoch)return;
+    if(err.status===401)showSignedOut(); else {$("account-error").textContent=err.message;$("account-status").textContent="Workspace unavailable. Reload to retry.";}
+  }
+}
+async function loginAccount() {
+  $("login-button").disabled=true; $("account-error").textContent="";
+  try {await api("/auth/login",{method:"POST",body:JSON.stringify({username:$("login-username").value,password:$("login-password").value})});$("login-password").value="";await loadAccount();}
+  catch(err) {$("account-error").textContent=err.message;}
+  finally {$("login-button").disabled=false;}
+}
+async function logoutAccount() {
+  $("logout-button").disabled=true; $("account-error").textContent="";
+  try {await api("/auth/logout",{method:"POST"});showSignedOut();}
+  catch(err) {$("account-error").textContent=err.message;}
+  finally {$("logout-button").disabled=false;}
+}
+$("history-form").addEventListener("submit",event=>{event.preventDefault();loadHistory();});
+$("cancel-run").addEventListener("click",cancelRun);
+$("email-preview-reload").addEventListener("click",refreshEmailPreview);
+$("login-form").addEventListener("submit",event=>{event.preventDefault();loginAccount();});
+$("logout-button").addEventListener("click",logoutAccount);
+// ---------- end part 4 ----------
+
 // ---------- conversation and local profile ----------
 let conversationRun = null, conversationEpoch = 0, conversationTimer = null, pendingMessage = null, sendingMessage = false;
-let profileVersion = null;
+let profileVersion = null, profileEpoch = 0;
+function resetProfile() {
+  profileEpoch++; profileVersion=null;
+  ["budget","preferred","excluded","priorities"].forEach(field=>{$("profile-"+field).value="";});
+  $("profile-save").disabled=true; $("profile-clear").disabled=true;
+  $("profile-error").textContent=""; $("profile-status").textContent="Sign in to load preferences.";
+}
 const csv = value => value.split(",").map(s => s.trim()).filter(Boolean);
 function resetConversation() {
   conversationEpoch++; clearTimeout(conversationTimer); conversationRun = null; pendingMessage = null; sendingMessage = false;
@@ -997,30 +1346,29 @@ function showProfile(profile) {
   profileVersion=profile.version;
   $("profile-budget").value=profile.data.budget_inr ?? "";
   for(const [field,key] of [["preferred","preferred_brands"],["excluded","excluded_brands"],["priorities","priorities"]]) $("profile-"+field).value=(profile.data[key] || []).join(", ");
-  $("profile-status").textContent=`Local preferences · version ${profile.version}`;
+  $("profile-status").textContent=`Preferences · version ${profile.version}`;
   $("profile-save").disabled=false; $("profile-clear").disabled=false;
 }
 async function loadProfile() {
+  const epoch=profileEpoch;
   $("profile-error").textContent=""; $("profile-status").textContent="Loading saved preferences…";
-  try { showProfile(await api("/preferences")); } catch(err) { $("profile-error").textContent=`${err.message} Use Reload to try again.`; $("profile-status").textContent="Preferences unavailable."; }
+  try { const profile=await api("/preferences"); if(epoch===profileEpoch)showProfile(profile); } catch(err) { if(epoch===profileEpoch) { $("profile-error").textContent=`${err.message} Use Reload to try again.`; $("profile-status").textContent="Preferences unavailable."; } }
 }
 async function saveProfile(clear=false) {
   if(profileVersion===null) return;
+  const epoch=profileEpoch;
   $("profile-save").disabled=true; $("profile-clear").disabled=true; $("profile-error").textContent="";
   $("profile-status").textContent=clear ? "Clearing local preferences…" : "Saving local preferences…";
   const data={budget_inr:$("profile-budget").value ? Number($("profile-budget").value) : null, preferred_brands:csv($("profile-preferred").value),excluded_brands:csv($("profile-excluded").value),priorities:csv($("profile-priorities").value)};
-  try { showProfile(await api(clear ? `/preferences?expected_version=${profileVersion}` : "/preferences", clear ? {method:"DELETE"} : {method:"PUT",body:JSON.stringify({expected_version:profileVersion,data})})); $("profile-status").textContent=clear ? "Local preferences cleared." : "Local preferences saved for future requests."; }
-  catch(err) { if(err.status===409) { await loadProfile(); $("profile-error").textContent="Preferences changed elsewhere. Latest values loaded; review and save again."; } else $("profile-error").textContent=err.message; }
-  finally { $("profile-save").disabled=profileVersion===null; $("profile-clear").disabled=profileVersion===null; }
+  try { const profile=await api(clear ? `/preferences?expected_version=${profileVersion}` : "/preferences", clear ? {method:"DELETE"} : {method:"PUT",body:JSON.stringify({expected_version:profileVersion,data})}); if(epoch!==profileEpoch)return; showProfile(profile); $("profile-status").textContent=clear ? "Preferences cleared." : "Preferences saved for future requests."; }
+  catch(err) { if(epoch!==profileEpoch)return; if(err.status===409) { await loadProfile(); if(epoch===profileEpoch)$("profile-error").textContent="Preferences changed elsewhere. Latest values loaded; review and save again."; } else $("profile-error").textContent=err.message; }
+  finally { if(epoch===profileEpoch) { $("profile-save").disabled=profileVersion===null; $("profile-clear").disabled=profileVersion===null; } }
 }
 $("profile-form").addEventListener("submit",event=>{event.preventDefault();saveProfile();});
 $("profile-clear").addEventListener("click",()=>saveProfile(true));
 $("profile-reload").addEventListener("click",loadProfile);
 // ---------- end conversation ----------
-loadProfile();
-
-const initial = new URLSearchParams(location.search).get("run");
-if (initial) watch(initial);
+loadAccount();
 
 // ---------- the sky: a 3D constellation of the agents ----------
 
