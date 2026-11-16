@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import web
+from app.reuse import brand_matches, reusable_specs, reusable_reviews
 from app.config import settings
 from app.constraints import constrain_requirements
 from app.schemas import Criterion, Needs, Requirements
@@ -238,6 +239,7 @@ class ProductSpecs(BaseModel):
 
 
 class SpecsResult(BaseModel):
+    reused_specs: int = 0
     products: list[ProductSpecs]
     followups: list["FollowupResult"] = Field(default_factory=list)
 
@@ -280,20 +282,31 @@ def supported_spec(spec: FoundSpec, sources: dict[str, str]) -> Spec | None:
 
 def specs(args: SpecsArgs, call: "Call") -> SpecsResult:
     wanted = [c["name"] for c in (call.requirements or {}).get("criteria", [])] or ["Main specifications"]
-    focus = [w for name in wanted for w in re.findall(r"[A-Za-z]{3,}", name)]
     products = []
     identities = product_ids(call)
     original_sources = {}
+    reused_count = 0
     for product in shortlist(call):
         identity = identities[product["name"]]
+        reused = reusable_specs(call.input, identity, wanted)
+        remaining = [name for name in wanted if name not in reused]
+        reused_count += len(reused)
+        if not remaining:
+            original_sources[product['name']] = {}
+            products.append(ProductSpecs(name=product['name'], product_id=identity,
+                                         specs=[Spec.model_validate(reused[n]) for n in wanted]))
+            continue
+        focus = [w for name in remaining for w in re.findall(r'[A-Za-z]{3,}', name)]
         page = read_page(product['url'], focus)
         sources = {product["url"]: SourceText(f"Store listing: {product['name']}\n{page}", source_time(page))}
         sources |= {url: text for url, text in search_snippets(f"{short_name(product['name'])} specifications",
                                                             subject=source_subject(product, call)).items()
                     if url not in sources}
         original_sources[product["name"]] = sources
+        extracted = {s.criterion.casefold(): s for s in extract_specs(product["name"], identity, remaining, sources)}
         products.append(ProductSpecs(name=product["name"], product_id=identity,
-                                     specs=extract_specs(product["name"], identity, wanted, sources)))
+                                     specs=[Spec.model_validate(reused[n]) if n in reused else extracted[n.casefold()]
+                                            for n in wanted]))
     # Facts belong to a configuration, not a retailer. Preserve conflicting values.
     for identity in {p.product_id for p in products}:
         group = [p for p in products if p.product_id == identity]
@@ -302,7 +315,7 @@ def specs(args: SpecsArgs, call: "Call") -> SpecsResult:
         for p in group:
             p.specs = shared
     followups = refine_specs(products, call, original_sources)
-    return SpecsResult(products=products, followups=followups)
+    return SpecsResult(products=products, followups=followups, reused_specs=reused_count)
 
 
 def extract_specs(name: str, identity: str, wanted: list[str], sources: dict[str, str]) -> list[Spec]:
@@ -423,6 +436,7 @@ class ProductReview(BaseModel):
 
 
 class ReviewResult(BaseModel):
+    reused_reviews: int = 0
     products: list[ProductReview]
 
 
@@ -432,9 +446,16 @@ def mentions_reviews(text: str) -> bool:
 
 def review(args: ReviewArgs, call: "Call") -> ReviewResult:
     products = []
+    reused_count = 0
     identities = product_ids(call)
     for product in shortlist(call):
         identity = identities[product["name"]]
+        reused = reusable_reviews(call.input, identity)
+        if reused['pros'] or reused['cons']:
+            reused_count += len(reused['pros']) + len(reused['cons'])
+            products.append(ProductReview(name=product['name'], product_id=identity,
+                rating=product.get('rating'), rating_count=product.get('rating_count'), **reused))
+            continue
         sources = {}
         if mentions_reviews(page := read_page(product["url"], REVIEW_FOCUS)):  # Flipkart's page has no reviews
             sources[product["url"]] = page
@@ -462,7 +483,7 @@ def review(args: ReviewArgs, call: "Call") -> ReviewResult:
         products.append(ProductReview(name=product["name"], product_id=identity, rating=product.get("rating"),
                                       rating_count=product.get("rating_count"),
                                       pros=supported_points(said.pros), cons=supported_points(said.cons)))
-    return ReviewResult(products=products)
+    return ReviewResult(products=products, reused_reviews=reused_count)
 
 
 # --- what the team found, product by product, for the critic and the decision agent ---
@@ -490,6 +511,9 @@ def requirements_text(call: "Call") -> str:
              f"Budget: ₹{req['budget_inr']:,.0f}" if req.get("budget_inr") else "Budget: none given",
              f"Uses: {', '.join(req.get('uses') or []) or 'none given'}",
              f"Must have: {', '.join(req.get('must_haves') or []) or 'nothing stated'}"]
+    lines += [f"Priorities: {', '.join(req.get('priorities') or []) or 'none given'}",
+              f"Preferred brands (advisory): {', '.join(req.get('preferred_brands') or []) or 'none given'}",
+              f"Excluded brands: {', '.join(req.get('excluded_brands') or []) or 'none given'}"]
     return "\n".join(lines + [f"Criterion {c['name']}: {c['target']}"
                              + (" (advisory guide context, not a mandatory minimum)" if c.get("advisory", True) else " (shopper requirement)")
                              for c in req.get("criteria", [])])
@@ -670,7 +694,11 @@ def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
     if not 1 <= found.pick.product <= len(products):
         # The retry loop asks again; a pick that isn't on the shortlist is never reported.
         raise ValueError(f"The pick, product {found.pick.product}, is not on the shortlist of {len(products)}")
-    failed = {i.product for i in verified if i.severity == "high"} | mismatched
+    excluded_brands = (call.requirements or {}).get('excluded_brands', [])
+    excluded = {p['name'] for p, offer in zip(products, best)
+                if brand_matches(p['name'], excluded_brands) or brand_matches(offer['name'], excluded_brands)}
+    issues += [Issue(product=name, severity='high', issue='Matches an excluded brand') for name in sorted(excluded)]
+    failed = {i.product for i in verified if i.severity == "high"} | mismatched | excluded
     budget = (call.requirements or {}).get("budget_inr")
     eligible = [n for n, p in enumerate(products, 1) if p["name"] not in failed
                 and (budget is None or best[n - 1]["price_inr"] <= budget)]
@@ -729,5 +757,5 @@ def decision(args: DecisionArgs, call: "Call") -> DecisionResult:
     return DecisionResult(pick=pick, runners_up=alternatives,
                           caveats=list(dict.fromkeys(warnings)), issues=issues,
                           verification=Verification(status="needs_review" if warnings else "checked",
-                              checks=["shortlist", "budget", "requested_model", "numeric_constraints", "saved_evidence"],
+                              checks=["shortlist", "budget", "requested_model", "excluded_brands", "numeric_constraints", "saved_evidence"],
                               warnings=list(dict.fromkeys(warnings))))

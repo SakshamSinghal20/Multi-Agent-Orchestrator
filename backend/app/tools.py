@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app import agents, stores
+from app.reuse import brand_matches
 from app.config import settings
 from app.constraints import email_allowed
 from app.db import Notification, Run, SessionLocal, ToolRegistry
@@ -163,7 +164,9 @@ def research(args: ResearchArgs, call: Call) -> ResearchResult:
     query = " or ".join(models) if models else args.query
     found = search_stores(SearchArgs(product=query, stores=args.stores), call)
     budget = (call.requirements or {}).get("budget_inr")
-    matching = [o for o in found.offers if not models or any(model_matches(o.name, m) for m in models)]
+    excluded = (call.requirements or {}).get('excluded_brands', [])
+    matching = [o for o in found.offers if not brand_matches(o.name, excluded)
+                and (not models or any(model_matches(o.name, m) for m in models))]
     affordable = [o for o in without_accessories(matching) if budget is None or o.price_inr <= budget]
     candidates, seen = [], set()
     for offer in sorted(affordable, key=popularity, reverse=True):

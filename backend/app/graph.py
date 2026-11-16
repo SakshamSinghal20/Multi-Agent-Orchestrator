@@ -23,6 +23,7 @@ from app.db import Plan as SavedPlan, Run, SessionLocal, Step
 from app.runs import append_event, transition
 from app.schemas import Plan, Requirements, RunStatus
 from app.runtime import measure
+from app.preferences import effective_requirements
 from app.tools import TOOLS, Call, Tool, NonRetryableToolError, active_tools
 
 # ponytail: a failing tool is retried in-process with a short backoff; a longer outage fails the run.
@@ -131,12 +132,12 @@ def planner(state: State, config: RunnableConfig) -> State:
             transition(db, run_id, RunStatus.PLANNING, expected_version=run.state_version,
                        event_type="PLANNING_STARTED", actor="worker",
                        payload={"model": settings.llm_model})
-        goal, expected_version = run.goal, run.state_version
+        goal, expected_version, context = run.goal, run.state_version, run.context or {}
 
     # The model call runs without a database transaction or row lock.
     try:
         with measure("planning"):
-            requirements = constrain_requirements(goal, extract_requirements(goal))
+            requirements = effective_requirements(goal, extract_requirements(goal), context)
             tools = active_tools()
             if not requirements.email_allowed:
                 tools.pop("notify.email", None)
@@ -229,10 +230,19 @@ def dispatch(state: State, config: RunnableConfig) -> State:
                              event_type="EXECUTION_FAILED", actor="worker", error=f"Unknown tool {step.tool}")
             return {"status": run.status}
         step_id, arguments, tool_input = step.id, step.arguments, step_input(db, step)
+        reuse_id = (run.context or {}).get("reuse_plan_id")
+        if reuse_id:
+            source = db.get(SavedPlan, uuid.UUID(reuse_id))
+            parent = db.get(Run, source.run_id) if source else None
+            if parent and parent.owner == run.owner and str(parent.id) == run.context.get("parent_run_id"):
+                saved_steps = db.execute(select(Step).where(Step.plan_id == source.id, Step.status == "COMPLETED",
+                                         Step.tool.in_(("agent.specs", "agent.review")))).scalars()
+                tool_input["_reuse"] = {s.tool: s.result for s in saved_steps if s.result}
+                tool_input["_reuse"]["source_plan_id"] = str(source.id)
         requirements = plan_requirements(db, step)
         try:
-            requirements = constrain_requirements(run.goal, Requirements.model_validate(requirements or {
-                "category": "", "budget_inr": None, "uses": [], "must_haves": []})).model_dump(mode="json")
+            requirements = effective_requirements(run.goal, Requirements.model_validate(requirements or {
+                "category": "", "budget_inr": None, "uses": [], "must_haves": []}), run.context).model_dump(mode="json")
             if step.tool == "notify.email" and not requirements["email_allowed"]:
                 raise NonRetryableToolError("Email is disabled by the shopper's request")
         except ValueError as exc:
