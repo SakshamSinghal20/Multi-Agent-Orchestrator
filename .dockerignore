@@ -1,0 +1,15 @@
+.git
+.env
+.env.*
+.venv*
+**/__pycache__
+**/.pytest_cache
+**/*.pyc
+**/*.egg-info
+orchestrator.db
+eval-results
+backend/eval-results
+backend/tests
+docs
+.gstack
+.impeccable

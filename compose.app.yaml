@@ -1,0 +1,58 @@
+# Overlay: docker compose -f compose.yaml -f compose.app.yaml up -d --build
+x-app: &app
+  build: .
+  image: multi-agent-orchestrator:local
+  init: true
+  env_file: .env
+  environment:
+    DATABASE_URL: postgresql+psycopg://orchestrator:local-dev-only@postgres:5432/orchestrator
+    AUTH_MODE: ${AUTH_MODE:-accounts}
+    SEARXNG_URL: http://searxng:8080
+    OLLAMA_HOST: ${OLLAMA_HOST_DOCKER:-http://host.docker.internal:11434}
+    SMTP_HOST: ${SMTP_HOST_DOCKER:-mailpit}
+  extra_hosts:
+    - host.docker.internal:host-gateway
+
+services:
+  migrate:
+    <<: *app
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      searxng:
+        condition: service_started
+      worker:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=15)"]
+      interval: 30s
+      timeout: 20s
+      start_period: 30s
+      retries: 3
+  worker:
+    <<: *app
+    command: ["python", "-m", "app.worker"]
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      searxng:
+        condition: service_started
+      mailpit:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.readiness", "--worker"]
+      interval: 30s
+      timeout: 10s
+      start_period: 30s
+      retries: 3
