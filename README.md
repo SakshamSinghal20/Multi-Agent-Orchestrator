@@ -166,6 +166,41 @@ Open a run and use **Discuss this recommendation** to ask about its trade-offs o
 
 Describe a change in chat or expand **Edit requirements** to propose a budget, priority or excluded-brand change. Review the proposed requirements and explicitly confirm or reject the revision. Confirmation creates a linked child run and opens it; review and confirm its plan before research proceeds. The original run, recommendation and revision history remain accessible through **Open the previous run and its results**. Check **Refresh prices**, or explicitly ask for a price refresh in chat, when you need new price observations rather than historical saved prices.
 
-**Saved preferences** edits one optional local profile for this installation, with no user accounts. Set a budget, preferred/excluded brands and priorities, then explicitly save. Clear removes the saved values. New requests use them when **Use saved preferences** is checked; explicit requirements in the current request take precedence. Chat and revision changes do not automatically update this profile. A version conflict reloads the latest preferences for you to review before saving again.
+**Saved preferences** edits one optional local profile in local mode, or the signed-in account’s own profile in account mode (Part 4). Set a budget, preferred/excluded brands and priorities, then explicitly save. Clear removes the saved values. New requests use them when **Use saved preferences** is checked; explicit requirements in the current request take precedence. Chat and revision changes do not automatically update this profile. A version conflict reloads the latest preferences for you to review before saving again.
 
 Additional API routes are `GET`/`POST /api/v1/runs/{id}/messages`, `GET`/`POST /api/v1/runs/{id}/revisions`, `POST /api/v1/runs/{id}/revisions/{revision_id}/decision`, and `GET`/`PUT`/`DELETE /api/v1/preferences`. Mutations use the current run or profile version. Message requests additionally require a stable `client_message_id`; retry the same content with that ID after an uncertain response.
+
+## Comparisons, run controls, accounts and deployment (Part 4)
+
+Run `alembic upgrade head` from `backend/` before starting the API and worker. Migrations `0011` and `0012` add account sessions and worker heartbeats. Select up to three products in the comparison panel to inspect saved prices, specifications, caveats and source evidence. Unknown and conflicting values stay visible. The comparison uses saved observations; request a price refresh for new prices.
+
+Open a previous run from searchable history. Progress uses resumable server events, with polling when the event stream is unavailable. **Cancel run** records `ABORTED` and prevents later steps from starting. An external request already in progress may finish; cancellation does not recall an email whose delivery has started. The worker checks cancellation again before reserving SMTP delivery.
+
+Before approving email, review its recipient, subject and full body. `GET /api/v1/runs/{id}/email-preview` returns those fields, the email step ID and a SHA-256 `digest`. Send that value as `preview_digest` alongside `decision: "approve"` and the current `expected_version`. Approval saves this exact content. The sender checks it again before delivery; a changed recipient, subject, recommendation or rendered requirements needs fresh approval. SMTP retry and uncertain-delivery handling remain as described above. Account mode requires the preview digest. For existing local clients, omitting it binds approval to the current preview; direct legacy local tool calls without a saved approval remain supported.
+
+Local operation defaults to `AUTH_MODE=local`. To enable separate accounts, set `AUTH_MODE=accounts` in `.env`, run the migrations, and create each account from `backend/`:
+
+```powershell
+..\.venv-qa\Scripts\python.exe -m app.auth
+```
+
+Use your installed Python environment if its name differs. The command prompts for a username and a password of at least 12 characters. It stores a salted password hash. Sign in through the page; sessions expire after 24 hours by default, and signing out revokes the session. Account mode restricts runs, evidence, chat, revisions, history and preference profiles to their owner. Existing local runs keep their `local` owner and do not transfer to a new account. Mutating API requests in account mode require the session cookie and a matching `Origin` header.
+
+Default account limits are 20 new runs per day, 100 follow-up questions per day, 40 questions per run and 30 sign-in attempts per source IP in 15 minutes. The corresponding `AUTH_*` settings appear in `.env.example`. Use `AUTH_COOKIE_SECURE=true` when serving through HTTPS. The bundled Compose ports bind to loopback for local use; choose your own database credentials and HTTPS proxy before exposing a shared installation.
+
+The application container includes Python, Chromium and its Linux dependencies. The Compose overlay adds separate migration, API and worker services to the existing database, SearXNG and Mailpit services. From the repository root, with Docker running and `.env` present:
+
+```powershell
+docker compose -f compose.yaml -f compose.app.yaml config --quiet
+docker compose -f compose.yaml -f compose.app.yaml up -d --build
+docker compose -f compose.yaml -f compose.app.yaml exec api python -m app.auth
+docker compose -f compose.yaml -f compose.app.yaml ps
+```
+
+The overlay defaults to account mode. Set `AUTH_MODE=local` explicitly for the original single-operator workflow. Open [the application](http://127.0.0.1:8000) and [Mailpit](http://127.0.0.1:8025). Ollama runs on the host at `http://host.docker.internal:11434`; it must listen on an address reachable from containers and have `LLM_MODEL` available. Set `OLLAMA_HOST_DOCKER` to use another address. The overlay points SMTP at Mailpit; set `SMTP_HOST_DOCKER`, `SMTP_PORT` and the existing SMTP credential settings to use another server. It keeps `.env` out of the image.
+
+`GET /health` checks the database and configured model. `GET /ready` also requires a recent worker heartbeat and a working SearXNG JSON search response; it returns 503 when a dependency is unavailable. API container health uses `/ready`. Worker container health runs `python -m app.readiness --worker`, which checks the persisted heartbeat. Migrations must finish before either application service starts.
+
+For a container update, build the new image, back up Postgres, then run the same Compose startup command. The migration service applies pending migrations before API and worker startup. Do not use `down -v` when preserving stored research. The overlay configures local containers; it does not publish a site or provision an external host.
+
+Additional routes are `GET /api/v1/runs?q=...&limit=50&offset=0`, `POST /api/v1/runs/{id}/cancel` with `expected_version`, and `GET /api/v1/runs/{id}/stream?after_sequence=N`. Event clients can resume using `Last-Event-ID`. Authentication uses `GET /api/v1/auth/me`, `POST /api/v1/auth/login` and `POST /api/v1/auth/logout`.
