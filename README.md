@@ -157,3 +157,15 @@ python -m app.evaluate --report-only --output eval-results/part-two --baseline e
 ```
 
 Run these from `backend/` in the installed Python environment. Baseline comparisons require matching goals and expected labels; they separate terminal run time, worker time, user waits, cache counts, constraint adherence and mechanical evidence coverage. Missing old measurements remain null. The evaluator briefly drains final worker metrics after terminal state changes; incomplete snapshots do not produce worker speedup claims. This implementation has fixture-based verification, not a measured live-model speedup. Human citation accuracy remains a separate evaluation.
+
+## Conversation, revisions and local preferences (Part 3)
+
+Run `alembic upgrade head` from `backend/` before using these features. Migration `0010` adds persisted conversation turns, requirement revisions and the local preference profile.
+
+Open a run and use **Discuss this recommendation** to ask about its trade-offs or saved sources. Answers use completed research already stored for that run, with source excerpts and retrieval dates. Missing evidence remains unknown; a follow-up answer does not establish today's price. Conversation survives reloads. If sending loses its reply, **Retry last question** reuses the request ID to avoid creating a duplicate question. A failed saved answer can be followed by a new message after fixing the reported problem.
+
+Describe a change in chat or expand **Edit requirements** to propose a budget, priority or excluded-brand change. Review the proposed requirements and explicitly confirm or reject the revision. Confirmation creates a linked child run and opens it; review and confirm its plan before research proceeds. The original run, recommendation and revision history remain accessible through **Open the previous run and its results**. Check **Refresh prices**, or explicitly ask for a price refresh in chat, when you need new price observations rather than historical saved prices.
+
+**Saved preferences** edits one optional local profile for this installation, with no user accounts. Set a budget, preferred/excluded brands and priorities, then explicitly save. Clear removes the saved values. New requests use them when **Use saved preferences** is checked; explicit requirements in the current request take precedence. Chat and revision changes do not automatically update this profile. A version conflict reloads the latest preferences for you to review before saving again.
+
+Additional API routes are `GET`/`POST /api/v1/runs/{id}/messages`, `GET`/`POST /api/v1/runs/{id}/revisions`, `POST /api/v1/runs/{id}/revisions/{revision_id}/decision`, and `GET`/`PUT`/`DELETE /api/v1/preferences`. Mutations use the current run or profile version. Message requests additionally require a stable `client_message_id`; retry the same content with that ID after an uncertain response.
