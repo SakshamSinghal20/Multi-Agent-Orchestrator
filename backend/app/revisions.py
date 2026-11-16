@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
 from app.db import RequirementRevision, Run, Plan, SessionLocal
+from app.auth import enforce_run_limit, require_run_owner
 from app.preferences import Text
 from app.runs import append_event
 from app.schemas import Requirements
@@ -47,8 +48,7 @@ def revision_dump(r):
 
 def lock_source(db, run_id, expected_version=None):
     run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
-    if run is None:
-        raise HTTPException(404, "Run not found")
+    require_run_owner(run)
     if expected_version is not None and run.state_version != expected_version:
         raise HTTPException(409, "The source run changed; reload before revising it")
     return run
@@ -101,8 +101,7 @@ def propose_revision(run_id, expected_version, patch: dict, reason: str, refresh
 @router.get("/runs/{run_id}/revisions")
 def get_revisions(run_id: uuid.UUID):
     with SessionLocal() as db:
-        if db.get(Run, run_id) is None:
-            raise HTTPException(404, "Run not found")
+        require_run_owner(db.get(Run, run_id))
         return [revision_dump(r) for r in db.scalars(select(RequirementRevision).where(RequirementRevision.run_id == run_id)
                                                    .order_by(RequirementRevision.version))]
 
@@ -126,6 +125,7 @@ def decide_revision(run_id: uuid.UUID, revision_id: uuid.UUID, body: RevisionDec
         if revision.status != "PROPOSED" or run.plan_version != revision.base_plan_version:
             raise HTTPException(409, "This revision is no longer pending or its source plan changed")
         if target == "CONFIRMED":
+            enforce_run_limit(db)
             # Create in the same transaction as the decision to prevent duplicate children.
             child = Run(owner=run.owner, goal=revision.goal, status="CREATED", state_version=1,
                 context={"parent_run_id": str(run.id), "revision_id": str(revision.id),

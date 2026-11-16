@@ -130,6 +130,7 @@ class DecisionIn(BaseModel):
 
     decision: Literal["confirm", "approve", "reject"]
     expected_version: int = Field(ge=1)
+    preview_digest: str | None = Field(default=None, pattern=r'^[a-f0-9]{64}$')
 
 
 class StepOut(BaseModel):

@@ -140,6 +140,15 @@ def main() -> None:
         checkpointer.setup()  # creates/updates LangGraph's checkpoint tables; idempotent
         sync_registry()
         worker = Worker(graph=build_graph(checkpointer))
+        from app.readiness import heartbeat
+        def pulse():
+            while True:
+                try:
+                    heartbeat(worker.worker_id)
+                except Exception:
+                    log.warning('Worker readiness heartbeat failed', exc_info=True)
+                time.sleep(15)
+        threading.Thread(target=pulse, daemon=True).start()
         log.info("Worker %s started", worker.worker_id)
         while True:
             try:

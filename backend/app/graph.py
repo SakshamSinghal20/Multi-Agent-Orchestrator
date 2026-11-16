@@ -267,6 +267,10 @@ def dispatch(state: State, config: RunnableConfig) -> State:
             return {"status": status}
 
     for attempt in range(1, MAX_ATTEMPTS + 1):
+        # Cancellation is cooperative: finish an in-flight request, start no new tools.
+        status = current_status(run_id)
+        if status != RunStatus.EXECUTING:
+            return {"status": status}
         try:
             args = tool.args_model.model_validate(arguments)
             with measure(tool.name):

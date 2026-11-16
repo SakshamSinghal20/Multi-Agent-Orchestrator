@@ -19,13 +19,18 @@ from app.performance import summarize_events
 from app.preferences import router as preferences_router, profile_snapshot
 from app.revisions import router as revisions_router
 from app.conversation import router as conversation_router
+from app.run_controls import router as controls_router
+from app.auth import AuthMiddleware, router as auth_router
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 app = FastAPI(title="Multi-Agent Task Orchestrator", version="0.1.0")
+app.add_middleware(AuthMiddleware)
+app.include_router(auth_router)
 app.include_router(preferences_router)
 app.include_router(revisions_router)
 app.include_router(conversation_router)
+app.include_router(controls_router)
 
 
 def get_db():
@@ -40,6 +45,8 @@ async def add_request_id(request: Request, call_next):
     request.state.request_id = f"req_{uuid.uuid4().hex[:16]}"
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
+    if request.url.path.startswith('/api/v1'):
+        response.headers['Cache-Control'] = 'no-store'
     return response
 
 
@@ -92,23 +99,35 @@ def health():
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except Exception as exc:
-        return JSONResponse({"status": "degraded", "database": str(exc)[:200]}, status_code=503)
+        return JSONResponse({"status": "degraded", "database": "unavailable"}, status_code=503)
     ollama = model_available()
     result = {"status": "ok" if ollama else "degraded", "database": "ok",
               "ollama": "ok" if ollama else "model unavailable"}
     return JSONResponse(result, status_code=200 if ollama else 503)
 
 
+@app.get('/ready')
+def ready():
+    from app.readiness import readiness
+    checks = readiness()
+    return JSONResponse({'status':'ready' if all(checks.values()) else 'not_ready', 'checks':checks},
+                        status_code=200 if all(checks.values()) else 503)
+
+
 @app.post("/api/v1/runs", status_code=201, response_model=RunOut)
 def post_run(body: RunCreate, db: Session = Depends(get_db)):
+    from app.auth import current_owner, enforce_run_limit
+    enforce_run_limit(db)
     context = {"preferences": profile_snapshot(db)} if body.use_preferences else {}
-    return create_run(db, body.goal, context=context)
+    return create_run(db, body.goal, owner=current_owner(), context=context)
 
 
 def run_or_404(db: Session, run_id: uuid.UUID) -> Run:
     run = db.get(Run, run_id)
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    from app.auth import require_run_owner
+    require_run_owner(run)
     return run
 
 
@@ -151,6 +170,8 @@ def locked_run(db: Session, run_id: uuid.UUID) -> Run:
                      .execution_options(populate_existing=True)).scalar_one_or_none()
     if run is None:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
+    from app.auth import require_run_owner
+    require_run_owner(run)
     return run
 
 
@@ -175,8 +196,30 @@ def decide(run_id: uuid.UUID, body: DecisionIn, db: Session = Depends(get_db)):
     if run.status == RunStatus.AWAITING_APPROVAL:
         step = db.execute(select(Step).where(Step.run_id == run_id, Step.status == "AWAITING_APPROVAL")).scalar_one()
         payload = {"step_id": str(step.id)}
+        if body.decision == 'approve' and step.tool == 'notify.email':
+            from app.email_preview import build_preview
+            from app.auth import auth_mode
+            try:
+                preview = build_preview(db, run)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            if (body.preview_digest is not None and body.preview_digest != preview['digest']) or (auth_mode() == 'accounts' and body.preview_digest is None):
+                raise HTTPException(409, 'Review the current email preview before approving')
+            context = dict(run.context or {})
+            context['email_approvals'] = {**context.get('email_approvals', {}), str(step.id): preview}
+            run.context = context
         if target == RunStatus.REJECTED:
             step.status = "REJECTED"
     transition(db, run_id, target, expected_version=run.state_version,
                event_type=event_type, actor="operator", payload=payload)
     return run
+
+
+@app.get('/api/v1/runs/{run_id}/email-preview')
+def email_preview(run_id: uuid.UUID, db: Session = Depends(get_db)):
+    from app.email_preview import build_preview
+    run = run_or_404(db, run_id)
+    try:
+        return build_preview(db, run)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc

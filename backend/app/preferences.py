@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.constraints import constrain_requirements, explicit_budget
+from app.auth import current_owner
 from app.db import PreferenceProfile, SessionLocal
 from app.schemas import Requirements
 
@@ -30,7 +31,7 @@ class PreferenceIn(BaseModel):
 
 
 def profile_snapshot(db):
-    profile = db.get(PreferenceProfile, "local")
+    profile = db.get(PreferenceProfile, current_owner())
     return {"version": profile.version if profile else 0,
             "data": PreferenceData.model_validate(profile.data if profile else {}).model_dump(mode="json")}
 
@@ -43,8 +44,8 @@ def get_preferences():
 
 def write_profile(expected_version, data):
     with SessionLocal() as db:
-        db.execute(insert(PreferenceProfile).values(id="local", version=0, data={}).on_conflict_do_nothing())
-        profile = db.scalar(select(PreferenceProfile).where(PreferenceProfile.id == "local").with_for_update())
+        db.execute(insert(PreferenceProfile).values(id=current_owner(), version=0, data={}).on_conflict_do_nothing())
+        profile = db.scalar(select(PreferenceProfile).where(PreferenceProfile.id == current_owner()).with_for_update())
         if profile.version != expected_version:
             raise HTTPException(409, "Preferences changed; reload before saving")
         profile.data, profile.version = data, profile.version + 1

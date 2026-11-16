@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.agents import ask_llm
+from app.auth import enforce_chat_limit, require_run_owner
 from app.constraints import explicit_budget
 from app.db import ChatTurn, Plan, Run, SessionLocal, Step
 from app.evidence import valid_evidence
@@ -119,8 +120,7 @@ def render_reply(reply, products, evidence, reasons, active=False, question=""):
 @router.get("/runs/{run_id}/messages")
 def get_messages(run_id: uuid.UUID):
     with SessionLocal() as db:
-        if db.get(Run, run_id) is None:
-            raise HTTPException(404, "Run not found")
+        require_run_owner(db.get(Run, run_id))
         turns = db.scalars(select(ChatTurn).where(ChatTurn.run_id == run_id)
                            .order_by(ChatTurn.created_at, ChatTurn.id)).all()
         return {"turns": [turn_dump(t) for t in turns]}
@@ -130,14 +130,14 @@ def get_messages(run_id: uuid.UUID):
 def post_message(run_id: uuid.UUID, body: MessageIn):
     with SessionLocal() as db:
         run = db.scalar(select(Run).where(Run.id == run_id).with_for_update())
-        if run is None:
-            raise HTTPException(404, "Run not found")
+        require_run_owner(run)
         existing = db.scalar(select(ChatTurn).where(ChatTurn.run_id == run_id,
                              ChatTurn.client_message_id == body.client_message_id))
         if existing:
             if existing.question != body.content:
                 raise HTTPException(409, "This client message ID already belongs to a different question")
             return turn_dump(existing)
+        enforce_chat_limit(db, run_id)
         if run.state_version != body.expected_version:
             raise HTTPException(409, "The run changed; refresh before sending this question")
         plan = db.scalar(select(Plan).where(Plan.run_id == run_id, Plan.version == run.plan_version))

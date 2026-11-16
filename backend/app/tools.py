@@ -18,7 +18,7 @@ from app import agents, stores
 from app.reuse import brand_matches
 from app.config import settings
 from app.constraints import email_allowed
-from app.db import Notification, Run, SessionLocal, ToolRegistry
+from app.db import Notification, Run, SessionLocal, Step, ToolRegistry
 from app.evidence import product_identity, resolve_product_ids
 from app.runtime import cached, bounded_map, measure
 
@@ -298,6 +298,23 @@ def email_body(decision: agents.DecisionResult, requirements: dict | None) -> st
     return "\n".join(lines).rstrip() + "\n"
 
 
+def approved_email(db, run, step_id) -> dict | None:
+    from app.auth import auth_mode
+    approved = (run.context or {}).get("email_approvals", {}).get(str(step_id)) if run else None
+    if approved:
+        from app.email_preview import build_preview, preview_digest
+        try:
+            current = build_preview(db, run, db.get(Step, step_id))
+            if approved.get("digest") != preview_digest(approved) or current != approved:
+                raise ValueError("Email preview changed; fresh approval is required")
+        except (ValueError, KeyError, TypeError) as exc:
+            raise NonRetryableToolError("Email preview changed; fresh approval is required") from exc
+        return approved
+    if auth_mode() == "accounts":
+        raise NonRetryableToolError("Email requires a saved preview approval")
+    return None
+
+
 def send_email(args: EmailArgs, call: Call) -> EmailResult:
     """Reserve once before SMTP sends. Uncertain delivery never triggers an automatic resend.
 
@@ -305,17 +322,28 @@ def send_email(args: EmailArgs, call: Call) -> EmailResult:
     guarantee exactly-once delivery; a crash after reservation may leave an unsent message.
     """
     decision = agents.DecisionResult.model_validate(call.input["agent.decision"])
-    to, body = settings.notify_email, email_body(decision, call.requirements)
+    to, subject, body = settings.notify_email, args.subject, email_body(decision, call.requirements)
     uncertain = "Email delivery is uncertain; automatic resend disabled. Check the SMTP inbox/logs before sending again."
     with SessionLocal() as db:
         run = db.get(Run, call.run_id)
+        if run and run.status == "ABORTED":
+            raise NonRetryableToolError("Email cannot be sent for an aborted run")
         if (call.requirements or {}).get("email_allowed") is False or (run and not email_allowed(run.goal)):
             raise NonRetryableToolError("Email is disabled by the shopper's request")
+        # Completed delivery remains idempotent even when a retry carries different arguments.
+        existing = db.scalar(select(Notification).where(Notification.step_id == call.step_id))
+        if existing and existing.sent_at is not None:
+            return EmailResult(to=existing.to_address, subject=existing.subject, pick=decision.pick.name)
+        approved = approved_email(db, run, call.step_id)
+        if approved:
+            to, subject, body = approved["to"], approved["subject"], approved["body"]
         db.execute(insert(Notification)
-                   .values(step_id=call.step_id, run_id=call.run_id, to_address=to, subject=args.subject, body=body)
+                   .values(step_id=call.step_id, run_id=call.run_id, to_address=to, subject=subject, body=body)
                    .on_conflict_do_nothing(index_elements=["step_id"]))
         db.commit()
         notification = db.execute(select(Notification).where(Notification.step_id == call.step_id)).scalar_one()
+        if approved and (notification.to_address, notification.subject, notification.body) != (to, subject, body):
+            raise NonRetryableToolError("Saved notification differs from its approved preview")
         if notification.sent_at is None:
             if notification.attempted_at is not None:
                 raise DeliveryUncertain(uncertain)
@@ -327,6 +355,16 @@ def send_email(args: EmailArgs, call: Call) -> EmailResult:
                 if settings.smtp_user:
                     smtp.starttls()
                     smtp.login(settings.smtp_user, settings.smtp_password)
+                # Cancellation and reservation use the same run lock. A cancelled run
+                # cannot start a delivery while the SMTP connection is being opened.
+                db.expire_all()
+                run = db.scalar(select(Run).where(Run.id == call.run_id).with_for_update()
+                                .execution_options(populate_existing=True))
+                if run and run.status == "ABORTED":
+                    raise NonRetryableToolError("Email cannot be sent for an aborted run")
+                current_approval = approved_email(db, run, call.step_id)
+                if current_approval != approved:
+                    raise NonRetryableToolError("Email preview approval changed before delivery")
                 # Serialize competing workers, then commit the reservation before any message data.
                 notification = db.execute(select(Notification).where(Notification.step_id == call.step_id)
                                           .with_for_update().execution_options(populate_existing=True)).scalar_one()

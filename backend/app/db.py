@@ -15,6 +15,12 @@ class Base(DeclarativeBase):
     pass
 
 
+class WorkerHeartbeat(Base):
+    __tablename__ = 'worker_heartbeats'
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    seen_at: Mapped[datetime] = mapped_column()
+
+
 # The schema itself is owned by Alembic (migrations/). These classes only map it.
 class Run(Base):
     __tablename__ = "runs"
