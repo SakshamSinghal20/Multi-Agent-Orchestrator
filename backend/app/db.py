@@ -24,6 +24,7 @@ class Run(Base):
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     owner: Mapped[str] = mapped_column(Text)
     goal: Mapped[str] = mapped_column(Text)
+    context: Mapped[dict] = mapped_column(JSONB, server_default="{}")
     status: Mapped[str] = mapped_column(Text)
     state_version: Mapped[int] = mapped_column(Integer)
     error: Mapped[str | None] = mapped_column(Text)
@@ -99,3 +100,41 @@ class Notification(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     sent_at: Mapped[datetime | None]
     attempted_at: Mapped[datetime | None]  # durable reservation before SMTP; no automatic resend after this point
+
+
+class PreferenceProfile(Base):
+    __tablename__ = "preference_profiles"
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    version: Mapped[int] = mapped_column(Integer)
+    data: Mapped[dict] = mapped_column(JSONB)
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now(), onupdate=func.now())
+
+
+class RequirementRevision(Base):
+    __tablename__ = "requirement_revisions"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
+    version: Mapped[int] = mapped_column(Integer)
+    base_plan_version: Mapped[int] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(Text)
+    goal: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str] = mapped_column(Text)
+    requirements: Mapped[dict] = mapped_column(JSONB)
+    source_plan_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("plans.id"))
+    child_run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id"))
+    refresh_prices: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ChatTurn(Base):
+    __tablename__ = "chat_turns"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    run_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("runs.id"))
+    client_message_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    question: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str] = mapped_column(Text, server_default="")
+    status: Mapped[str] = mapped_column(Text)
+    citations: Mapped[list] = mapped_column(JSONB, server_default="[]")
+    plan_version: Mapped[int] = mapped_column(Integer)
+    revision_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("requirement_revisions.id"))
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

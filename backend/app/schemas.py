@@ -68,6 +68,9 @@ class Needs(BaseModel):
     uses: list[str]
     must_haves: list[str]
     requested_models: list[str] = Field(default_factory=list)
+    preferred_brands: list[str] = Field(default_factory=list)
+    excluded_brands: list[str] = Field(default_factory=list)
+    priorities: list[str] = Field(default_factory=list)
 
 
 class Criterion(BaseModel):
@@ -94,6 +97,7 @@ class RunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     goal: Annotated[str, StringConstraints(strip_whitespace=True, min_length=10, max_length=2000)]
+    use_preferences: bool = True
 
 
 class RunOut(BaseModel):
@@ -101,6 +105,7 @@ class RunOut(BaseModel):
 
     id: uuid.UUID
     goal: str
+    context: dict = Field(default_factory=dict)
     owner: str
     status: RunStatus
     state_version: int

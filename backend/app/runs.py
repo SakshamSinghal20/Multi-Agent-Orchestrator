@@ -25,8 +25,8 @@ def append_event(db: Session, run_id: uuid.UUID, event_type: str, actor: str, pa
     db.add(AuditEvent(run_id=run_id, event_type=event_type, actor=actor, payload=payload or {}))
 
 
-def create_run(db: Session, goal: str, owner: str = "local") -> Run:
-    run = Run(goal=goal, owner=owner, status=RunStatus.CREATED.value, state_version=1)
+def create_run(db: Session, goal: str, owner: str = "local", context: dict | None = None) -> Run:
+    run = Run(goal=goal, owner=owner, status=RunStatus.CREATED.value, state_version=1, context=context or {})
     db.add(run)
     db.flush()  # assigns run.id so the event can reference it
     append_event(db, run.id, "RUN_CREATED", "operator", {"goal": goal, "owner": owner, "to": run.status, "version": 1})
