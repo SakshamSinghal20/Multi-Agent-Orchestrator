@@ -16,10 +16,16 @@ from app.db import AuditEvent, Plan, Run, SessionLocal, Step, engine
 from app.runs import create_run, transition
 from app.schemas import DecisionIn, EventOut, PlanOut, RunCreate, RunOut, RunStatus
 from app.performance import summarize_events
+from app.preferences import router as preferences_router, profile_snapshot
+from app.revisions import router as revisions_router
+from app.conversation import router as conversation_router
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "frontend"
 
 app = FastAPI(title="Multi-Agent Task Orchestrator", version="0.1.0")
+app.include_router(preferences_router)
+app.include_router(revisions_router)
+app.include_router(conversation_router)
 
 
 def get_db():
@@ -95,7 +101,8 @@ def health():
 
 @app.post("/api/v1/runs", status_code=201, response_model=RunOut)
 def post_run(body: RunCreate, db: Session = Depends(get_db)):
-    return create_run(db, body.goal)
+    context = {"preferences": profile_snapshot(db)} if body.use_preferences else {}
+    return create_run(db, body.goal, context=context)
 
 
 def run_or_404(db: Session, run_id: uuid.UUID) -> Run:
