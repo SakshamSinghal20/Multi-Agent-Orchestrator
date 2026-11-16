@@ -223,6 +223,19 @@
     .depth { opacity: 1; transform: none; }
     .pick:not(.in) .ch { opacity: 1; }
   }
+
+  .workspace-panel { max-width: 850px; }
+  .workspace-panel h2 { font: 600 1.6rem/1.3 var(--body); }
+  .workspace-panel h3 { font: 600 1.15rem/1.4 var(--body); margin-top: 28px; }
+  .workspace-panel input:not([type=checkbox]) { width:100%; min-height:44px; padding:10px 14px; border:1px solid var(--line); border-radius:12px; background:var(--deep); color:var(--paper); font:inherit; }
+  .workspace-panel label { display:block; margin:16px 0 6px; }
+  .workspace-panel textarea { min-height:90px; font-size:16px; }
+  .fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 20px; }
+  .turn, .revision { border-top:1px solid var(--line); padding:20px 0; overflow-wrap:anywhere; }
+  .turn p { white-space:pre-wrap; }
+  .revision pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; }
+  .workspace-panel .actions { flex-wrap:wrap; }
+  @media(max-width:600px) { .fields { grid-template-columns:1fr; } .workspace-panel button { min-height:44px; } }
 </style>
 </head>
 <body>
@@ -249,10 +262,23 @@
         <button id="submit" type="submit" class="magnet">Brief the team</button>
         <span id="goal-help" class="hint">10–2000 characters</span>
       </div>
+      <label class="hint"><input id="use-preferences" type="checkbox" checked> Use saved preferences</label>
       <p id="goal-error" class="error" role="alert"></p>
     </form>
   </section>
 
+
+  <section class="chapter workspace-panel" aria-labelledby="profile-heading">
+    <details id="profile-panel"><summary id="profile-heading">Saved preferences</summary>
+    <p class="hint">One local profile on this installation. No accounts. Conversation changes apply only to their run; save preferences here for future requests.</p>
+    <form id="profile-form"><div class="fields">
+      <div><label for="profile-budget">Budget (₹, optional)</label><input id="profile-budget" type="number" min="1" step="any"></div>
+      <div><label for="profile-preferred">Preferred brands (comma separated)</label><input id="profile-preferred"></div>
+      <div><label for="profile-excluded">Excluded brands (comma separated)</label><input id="profile-excluded"></div>
+      <div><label for="profile-priorities">Priorities (comma separated)</label><input id="profile-priorities"></div>
+    </div><div class="form-row"><button id="profile-save" type="submit" disabled>Save preferences</button><button id="profile-clear" type="button" class="ghost" disabled>Clear preferences</button><button id="profile-reload" type="button" class="ghost">Reload</button></div></form>
+    <p id="profile-status" class="hint" role="status">Loading saved preferences…</p><p id="profile-error" class="error" role="alert"></p></details>
+  </section>
   <div id="run" hidden>
     <section id="brief" class="chapter" data-shot="brief" aria-labelledby="brief-heading">
       <h2 id="brief-heading">You asked for</h2>
@@ -296,6 +322,22 @@
       <div id="report-rest"></div>
     </section>
 
+
+    <section id="conversation-section" class="chapter workspace-panel" aria-labelledby="conversation-heading">
+      <h2 id="conversation-heading">Discuss this recommendation</h2>
+      <a id="parent-run" hidden>Open the previous run and its results</a>
+      <p class="hint">Ask about saved evidence or describe a change. A proposed revision only starts after you confirm it.</p>
+      <div id="chat-turns"></div><p id="chat-status" class="hint" role="status">No questions yet. Ask about a trade-off or source.</p>
+      <form id="chat-form"><label for="chat-input">Your question or change</label><textarea id="chat-input" maxlength="2000" required></textarea>
+      <div class="form-row"><button id="chat-send" type="submit">Send question</button><button id="chat-retry" type="button" class="ghost" hidden>Retry last question</button><button id="chat-refresh" type="button" class="ghost">Refresh conversation</button></div></form>
+      <p id="chat-error" class="error" role="alert"></p>
+      <details><summary>Edit requirements</summary><form id="revision-form"><div class="fields">
+      <div><label for="revision-budget">Budget (₹, leave blank to keep)</label><input id="revision-budget" type="number" min="1" step="any"></div>
+      <div><label for="revision-priorities">Priorities (comma separated, leave blank to keep)</label><input id="revision-priorities"></div>
+      <div><label for="revision-excluded">Excluded brands (comma separated, leave blank to keep)</label><input id="revision-excluded"></div>
+      </div><label><input id="revision-refresh" type="checkbox"> Refresh prices</label><div class="form-row"><button id="revision-submit" type="submit">Preview revision</button></div></form></details>
+      <h3>Revision history</h3><div id="revisions"></div><p id="revision-error" class="error" role="alert"></p>
+    </section>
     <section id="approval-section" data-shot="approval" hidden aria-labelledby="approval-heading">
       <div class="verdict-wrap">
         <div id="approval-card" class="swipe glass">
@@ -527,7 +569,7 @@ $("goal-form").addEventListener("submit", async (event) => {
   $("goal").removeAttribute("aria-invalid");
   $("submit").disabled = true;
   try {
-    const run = await api("/runs", { method: "POST", body: JSON.stringify({ goal }) });
+    const run = await api("/runs", { method: "POST", body: JSON.stringify({ goal, use_preferences: $("use-preferences").checked }) });
     history.replaceState(null, "", `?run=${run.id}`);
     sky.shock();
     watch(run.id);
@@ -544,6 +586,7 @@ $("goal-form").addEventListener("submit", async (event) => {
 function watch(id) {
   clearTimeout(timer);
   runId = id;
+  resetConversation();
   lastSequence = 0;
   currentRun = null;
   planKey = null;
@@ -570,6 +613,7 @@ async function poll() {
     if (id !== runId) return;  // a newer run was started meanwhile
     $("conn").hidden = true;
     renderRun(run, plan);
+    if (conversationRun !== id) { conversationRun = id; refreshConversation(); }
     renderPlan(plan, run);
     renderReport(plan?.steps.find(s => s.tool === "agent.decision")?.result);
     renderApproval(plan, run);
@@ -597,6 +641,9 @@ function showStatus(words, tone, raw) {
 
 function renderRun(run, plan) {
   currentRun = run;
+  const parent = run.context?.parent_run_id;
+  $("parent-run").hidden = !parent;
+  if (parent) $("parent-run").href = `?run=${encodeURIComponent(parent)}`;
   const [words, tone] = STATUS_WORDS[run.status] ?? [run.status, "busy"];
   showStatus(words, tone, run.status);
   $("run-id").textContent = run.id.slice(0, 8);
@@ -856,6 +903,121 @@ function renderEvent(event) {
   li.append(line, details);
   $("events").append(li);
 }
+
+// ---------- conversation and local profile ----------
+let conversationRun = null, conversationEpoch = 0, conversationTimer = null, pendingMessage = null, sendingMessage = false;
+let profileVersion = null;
+const csv = value => value.split(",").map(s => s.trim()).filter(Boolean);
+function resetConversation() {
+  conversationEpoch++; clearTimeout(conversationTimer); conversationRun = null; pendingMessage = null; sendingMessage = false;
+  $("chat-turns").replaceChildren(); $("revisions").replaceChildren(); $("chat-input").value = "";
+  $("chat-error").textContent = ""; $("revision-error").textContent = ""; $("chat-retry").hidden = true; $("chat-send").disabled = false;
+  for (const field of ["budget", "priorities", "excluded"]) $("revision-" + field).value = "";
+  $("revision-refresh").checked = false;
+  $("chat-status").textContent = "Loading conversation…";
+}
+async function refreshConversation() {
+  const id = runId, epoch = conversationEpoch;
+  clearTimeout(conversationTimer);
+  try {
+    const [messages, revisions] = await Promise.all([api(`/runs/${id}/messages`), api(`/runs/${id}/revisions`)]);
+    if (id !== runId || epoch !== conversationEpoch) return;
+    $("chat-turns").replaceChildren();
+    for (const turn of messages.turns) {
+      const article = el("article", "", "turn");
+      article.append(el("h3", "You asked"), el("p", turn.question), el("p", turn.answer || (turn.status === "PROCESSING" ? "Preparing an answer…" : "No answer saved.")));
+      article.append(el("p", `${turn.status} · plan ${turn.plan_version ?? "unavailable"}`, "hint"));
+      if (turn.citations?.length) article.append(renderEvidence({ evidence: turn.citations }));
+      $("chat-turns").append(article);
+    }
+    const processing = messages.turns.some(t => t.status === "PROCESSING");
+    $("chat-status").textContent = processing ? "An answer is being prepared…" : messages.turns.length ? "Conversation saved for this run." : "No questions yet. Ask about a trade-off or source.";
+    renderRevisions(Array.isArray(revisions) ? revisions : revisions.revisions || []);
+    if (processing) conversationTimer = setTimeout(refreshConversation, 1500);
+  } catch (err) { if (id === runId && epoch === conversationEpoch) $("chat-error").textContent = `${err.message} Use Refresh conversation to try again.`; }
+}
+async function sendMessage(retry = false) {
+  if (!currentRun || sendingMessage) return;
+  const content = $("chat-input").value.trim();
+  if (!retry && !content) return;
+  if (!retry) pendingMessage = {content, client_message_id:crypto.randomUUID()};
+  if (!pendingMessage) return;
+  const id = runId, epoch = conversationEpoch, request = pendingMessage;
+  sendingMessage = true; $("chat-send").disabled = true; $("chat-retry").disabled = true; $("chat-error").textContent = ""; $("chat-status").textContent = "Sending question…";
+  try {
+    await api(`/runs/${id}/messages`, {method:"POST",body:JSON.stringify({...request,expected_version:currentRun.state_version})});
+    if (id !== runId || epoch !== conversationEpoch) return;
+    if ($("chat-input").value.trim() === request.content) $("chat-input").value = "";
+    pendingMessage = null; $("chat-retry").hidden = true;
+    await refreshConversation(); await poll();
+  } catch(err) { if (id === runId && epoch === conversationEpoch) { $("chat-error").textContent = `${err.message} Retry last question safely, or send a new question.`; $("chat-retry").hidden = false; $("chat-status").textContent = "Send not confirmed. Retry uses the same request, so it will not create a duplicate."; if(err.status === 409) await poll(); } }
+  finally { if (id === runId && epoch === conversationEpoch) { sendingMessage = false; $("chat-send").disabled = false; $("chat-retry").disabled = false; } }
+}
+function renderRevisions(revisions) {
+  $("revisions").replaceChildren();
+  if (!revisions.length) $("revisions").append(el("p", "No proposed revisions yet.", "hint"));
+  for (const revision of revisions) {
+    const article = el("article", "", "revision");
+    article.append(el("h3", `Revision ${revision.version} · ${revision.status}`), el("p", `Based on plan ${revision.base_plan_version}`), el("p", revision.goal), el("pre", JSON.stringify(revision.requirements, null, 2)));
+    if (revision.child_run_id) article.append(Object.assign(el("a", "Open revised run"),{href:`?run=${encodeURIComponent(revision.child_run_id)}`}));
+    if (revision.status === "PROPOSED") {
+      const actions = el("div", "", "form-row");
+      for (const decision of ["confirm", "reject"]) { const button = el("button", decision === "confirm" ? "Confirm and start revised run" : "Reject revision", decision === "reject" ? "ghost" : ""); button.type="button"; button.addEventListener("click",()=>revisionDecision(revision.id,decision,actions)); actions.append(button); }
+      article.append(actions);
+    }
+    $("revisions").append(article);
+  }
+}
+async function revisionDecision(revisionId, decision, actions) {
+  const id = runId, epoch = conversationEpoch; $("revision-error").textContent = "";
+  [...actions.children].forEach(b=>b.disabled=true);
+  try {
+    const revision = await api(`/runs/${id}/revisions/${revisionId}/decision`,{method:"POST",body:JSON.stringify({decision,expected_version:currentRun.state_version})});
+    if(id !== runId || epoch !== conversationEpoch) return;
+    if(decision === "confirm" && revision.child_run_id) { history.replaceState(null,"",`?run=${encodeURIComponent(revision.child_run_id)}`); watch(revision.child_run_id); }
+    else { await poll(); await refreshConversation(); }
+  } catch(err) { if(id === runId && epoch === conversationEpoch) { $("revision-error").textContent=err.message; if(err.status===409) { await poll(); await refreshConversation(); } } }
+  finally { [...actions.children].forEach(b=>b.disabled=false); }
+}
+$("chat-form").addEventListener("submit",event=>{event.preventDefault();sendMessage();});
+$("chat-retry").addEventListener("click",()=>sendMessage(true));
+$("chat-refresh").addEventListener("click",refreshConversation);
+$("revision-form").addEventListener("submit",async event=>{
+  event.preventDefault(); if(!currentRun) return;
+  const id=runId, epoch=conversationEpoch, patch={};
+  if($("revision-budget").value) patch.budget_inr=Number($("revision-budget").value);
+  for(const [field,key] of [["priorities","priorities"],["excluded","excluded_brands"]]) if($("revision-"+field).value.trim()) patch[key]=csv($("revision-"+field).value);
+  $("revision-submit").disabled=true; $("revision-error").textContent="";
+  try { await api(`/runs/${id}/revisions`,{method:"POST",body:JSON.stringify({expected_version:currentRun.state_version,patch,refresh_prices:$("revision-refresh").checked})}); if(id===runId && epoch===conversationEpoch) { await poll(); await refreshConversation(); } }
+  catch(err) { if(id===runId && epoch===conversationEpoch) { $("revision-error").textContent=err.message; if(err.status===409) await poll(); } }
+  finally { $("revision-submit").disabled=false; }
+});
+function showProfile(profile) {
+  if (profileVersion !== null && profile.version < profileVersion) return; // a late reload must not replace a newer save
+  profileVersion=profile.version;
+  $("profile-budget").value=profile.data.budget_inr ?? "";
+  for(const [field,key] of [["preferred","preferred_brands"],["excluded","excluded_brands"],["priorities","priorities"]]) $("profile-"+field).value=(profile.data[key] || []).join(", ");
+  $("profile-status").textContent=`Local preferences · version ${profile.version}`;
+  $("profile-save").disabled=false; $("profile-clear").disabled=false;
+}
+async function loadProfile() {
+  $("profile-error").textContent=""; $("profile-status").textContent="Loading saved preferences…";
+  try { showProfile(await api("/preferences")); } catch(err) { $("profile-error").textContent=`${err.message} Use Reload to try again.`; $("profile-status").textContent="Preferences unavailable."; }
+}
+async function saveProfile(clear=false) {
+  if(profileVersion===null) return;
+  $("profile-save").disabled=true; $("profile-clear").disabled=true; $("profile-error").textContent="";
+  $("profile-status").textContent=clear ? "Clearing local preferences…" : "Saving local preferences…";
+  const data={budget_inr:$("profile-budget").value ? Number($("profile-budget").value) : null, preferred_brands:csv($("profile-preferred").value),excluded_brands:csv($("profile-excluded").value),priorities:csv($("profile-priorities").value)};
+  try { showProfile(await api(clear ? `/preferences?expected_version=${profileVersion}` : "/preferences", clear ? {method:"DELETE"} : {method:"PUT",body:JSON.stringify({expected_version:profileVersion,data})})); $("profile-status").textContent=clear ? "Local preferences cleared." : "Local preferences saved for future requests."; }
+  catch(err) { if(err.status===409) { await loadProfile(); $("profile-error").textContent="Preferences changed elsewhere. Latest values loaded; review and save again."; } else $("profile-error").textContent=err.message; }
+  finally { $("profile-save").disabled=profileVersion===null; $("profile-clear").disabled=profileVersion===null; }
+}
+$("profile-form").addEventListener("submit",event=>{event.preventDefault();saveProfile();});
+$("profile-clear").addEventListener("click",()=>saveProfile(true));
+$("profile-reload").addEventListener("click",loadProfile);
+// ---------- end conversation ----------
+loadProfile();
 
 const initial = new URLSearchParams(location.search).get("run");
 if (initial) watch(initial);
