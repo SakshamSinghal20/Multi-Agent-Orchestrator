@@ -16,7 +16,9 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app/backend
 COPY backend/pyproject.toml ./pyproject.toml
 COPY backend/app ./app
-RUN python -m pip install --no-cache-dir . \
+# libatomic1: Playwright's bundled Node needs it from 1.65 on, and the slim image doesn't have it.
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
+    && python -m pip install --no-cache-dir . \
     && python -m playwright install --with-deps chromium \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --create-home --uid 10001 orchestrator
