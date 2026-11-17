@@ -3,7 +3,7 @@ import uuid
 import httpx
 import pytest
 
-from app import agents, stores, tools, web
+from app import agents, llm, stores, tools, web
 from app.schemas import Criterion, Needs
 from app.tools import Call, Offer, PriceArgs, ResearchArgs, ResearchResult, SearchResult
 
@@ -289,7 +289,7 @@ def test_ask_llm_shows_a_reply_that_misses_the_schema_back_to_the_model(monkeypa
                 raise OutputParserException("pros.0 Input should be a valid dictionary", llm_output='{"pros": ["Fast"]}')
             return agents.FoundReview(pros=[], cons=[])
 
-    monkeypatch.setattr(agents, "init_chat_model", lambda *a, **kw: Model())
+    monkeypatch.setattr(llm, "init_chat_model", lambda *a, **kw: Model())
     assert agents.ask_llm(agents.FoundReview, "Review it.", "Product: X") == agents.FoundReview(pros=[], cons=[])
     first, second = asked
     assert '"source_url"' in first[0].content  # the schema is in the instructions

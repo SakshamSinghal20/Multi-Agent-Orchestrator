@@ -9,7 +9,7 @@
 
 The router sends a message to Search when it depends on recent events or facts worth checking, to Code when it asks for code to be written or run, and keeps a follow-up with the agent that answered before. Documents and a deep mode built on the pipeline below are added step by step.
 
-**The Code agent's sandbox** (`backend/app/coding.py`, `infra/sandbox/`): each command runs in a fresh Docker container with Python 3, Node 22, gcc/g++, Java and Go, and no network, so nothing can be installed or downloaded. The container has no capabilities, a read-only root, 512 MB of memory, one CPU, 128 processes, 64 MB each for `/workspace` and `/tmp`, and 60 seconds. The workspace goes in and comes out as a tar stream rather than a mounted folder, and only regular files within the size limits come back, so a command can't plant a link to a host file or fill the disk. Workspaces are folders under `data/workspaces/<chat id>/`, deleted with their chat. The preview runs in CodeSandbox's in-browser bundler, which receives the workspace's files.
+**The Code agent's sandbox** (`backend/app/assistant/workspace.py`, `infra/sandbox/`): each command runs in a fresh Docker container with Python 3, Node 22, gcc/g++, Java and Go, and no network, so nothing can be installed or downloaded. The container has no capabilities, a read-only root, 512 MB of memory, one CPU, 128 processes, 64 MB each for `/workspace` and `/tmp`, and 60 seconds. The workspace goes in and comes out as a tar stream rather than a mounted folder, and only regular files within the size limits come back, so a command can't plant a link to a host file or fill the disk. Workspaces are folders under `data/workspaces/<chat id>/`, deleted with their chat. The preview runs in CodeSandbox's in-browser bundler, which receives the workspace's files.
 
 **The research pipeline** (`/research`, the deep mode to be):
 
@@ -38,10 +38,13 @@ A run takes 15–25 minutes on a local 9b model: the agents read about 30 pages 
 
 | Folder | Holds |
 |---|---|
-| `backend/` | The Python project: `app/` (API, worker, agents, tools), `prompts/` (the LLM prompts), `migrations/` (Alembic), `tests/`, `alembic.ini` and `pyproject.toml`. Python commands run from here. |
-| `web/` | The React app (Vite, TypeScript): the assistant workspace. `npm run build` writes `web/dist/`, which the API serves at `/`. |
+| `backend/` | The Python project: `app/`, `prompts/` (the LLM prompts), `migrations/` (Alembic), `tests/`, `alembic.ini` and `pyproject.toml`. Python commands run from here. |
+| `backend/app/assistant/` | The assistant: one file per agent (`chat_agent.py`, `search_agent.py`, `code_agent.py`), the router (`registry.py`), the code agent's sandbox (`workspace.py`) and the HTTP routes (`chats.py`, `files.py`). Its `__init__.py` describes how a message flows. |
+| `backend/app/llm.py` | Calling the model chain (`LLM_MODEL` then `LLM_FALLBACKS`); used by the assistant and the research pipeline. |
+| `backend/app/` (the rest) | The API (`main.py`, `auth.py`), the database (`db.py`) and the research pipeline: planner (`graph.py`), agents (`agents.py`), tools (`tools.py`) and worker (`worker.py`). |
+| `web/` | The React app (Vite, TypeScript) for the assistant: `ChatScreen.tsx` (state and layout), `Transcript.tsx` (messages), `Composer.tsx` (the message box), `FilesPanel.tsx` and `Preview.tsx` (the code agent's files), `api.ts` (the backend calls). `npm run build` writes `web/dist/`, which the API serves at `/`. |
 | `frontend/` | `index.html`, the research pipeline's page. The API serves it at `/research`. |
-| `infra/` | Config for the compose services (`searxng/settings.yml`). |
+| `infra/` | Config for the compose services (`searxng/settings.yml`) and the code agent's sandbox image (`sandbox/Dockerfile`). |
 | root | `compose.yaml` (Postgres, Mailpit, SearXNG), `.env` / `.env.example`, this README. |
 
 ## How it works

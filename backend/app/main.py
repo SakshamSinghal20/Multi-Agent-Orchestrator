@@ -22,7 +22,7 @@ from app.revisions import router as revisions_router
 from app.conversation import router as conversation_router
 from app.run_controls import router as controls_router
 from app.auth import AuthMiddleware, router as auth_router
-from app.chats import router as chats_router
+from app.assistant import router as assistant_router
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT / "frontend"  # the research page (deep mode), served at /research
@@ -35,7 +35,7 @@ app.include_router(preferences_router)
 app.include_router(revisions_router)
 app.include_router(conversation_router)
 app.include_router(controls_router)
-app.include_router(chats_router)
+app.include_router(assistant_router)
 app.mount("/assets", StaticFiles(directory=APP_DIR / "assets", check_dir=False), name="assets")
 
 

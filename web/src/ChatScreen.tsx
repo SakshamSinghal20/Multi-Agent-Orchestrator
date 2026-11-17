@@ -1,0 +1,181 @@
+// The signed-in screen: the chat list, the open conversation, and the Code agent's files beside it. It owns the state
+// and sending a message; Transcript shows the messages and Composer takes the next one.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Account, AgentInfo, ApiError, ChatDetail, ChatSummary, FileEntry, Message, Source, Step, api, json, sendMessage } from "./api";
+import Composer from "./Composer";
+import FilesPanel from "./FilesPanel";
+import Sidebar from "./Sidebar";
+import Transcript, { Live } from "./Transcript";
+
+export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedOut: () => void }) {
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [agent, setAgent] = useState("auto");
+  const [draft, setDraft] = useState("");
+  const [live, setLive] = useState<Live | null>(null);
+  const [notice, setNotice] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [files, setFiles] = useState<FileEntry[]>([]);
+  const [filesOpen, setFilesOpen] = useState(false);
+  const active = useRef<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const liveText = useRef("");
+  const liveSources = useRef<Source[] | null>(null);
+  const liveActivity = useRef<Step[]>([]);
+
+  const fail = useCallback((e: unknown) => {
+    if (e instanceof ApiError && e.status === 401) onSignedOut();
+    else setNotice(e instanceof Error ? e.message : "Something went wrong. Try again.");
+  }, [onSignedOut]);
+
+  const refreshChats = useCallback(() => api<ChatSummary[]>("/chats").then(setChats).catch(fail), [fail]);
+  const refreshFiles = useCallback((id: string) => {
+    api<FileEntry[]>(`/chats/${id}/files`).then((list) => active.current === id && setFiles(list)).catch(fail);
+  }, [fail]);
+
+  useEffect(() => {
+    refreshChats();
+    api<AgentInfo[]>("/agents").then(setAgents).catch(fail);
+  }, [refreshChats, fail]);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const close = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setSidebarOpen(false);
+    addEventListener("keydown", close);
+    return () => removeEventListener("keydown", close);
+  }, [sidebarOpen]);
+
+  async function openChat(id: string | null) {
+    abort.current?.abort();
+    active.current = id;
+    setActiveId(id);
+    setMessages([]);
+    setNotice("");
+    setSidebarOpen(false);
+    setFiles([]);
+    setFilesOpen(false);
+    if (!id) return;
+    refreshFiles(id);
+    try {
+      const chat = await api<ChatDetail>(`/chats/${id}`);
+      if (active.current === id) setMessages(chat.messages);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function send(text: string) {
+    text = text.trim();
+    if (!text || live) return;
+    setNotice("");
+    setDraft("");
+    const controller = new AbortController();
+    abort.current = controller;
+    liveText.current = "";
+    liveSources.current = null;
+    liveActivity.current = [];
+    setLive({ agent: null, text: "", question: text });
+    let started = false;
+    try {
+      let id = active.current;
+      if (!id) {
+        const chat = await api<ChatSummary>("/chats", json("POST"));
+        id = active.current = chat.id;
+        setActiveId(chat.id);
+        setChats((list) => [chat, ...list]);
+      }
+      const chatId = id;
+      await sendMessage(id, text, agent, (event) => {
+        if (event.event === "start") {
+          started = true;
+          setMessages((list) => [...list, event.data.user_message]);
+          setLive((l) => l && { ...l, agent: event.data.agent, question: "" });
+        } else if (event.event === "status") {
+          setLive((l) => l && { ...l, status: event.data.text });
+        } else if (event.event === "sources") {
+          liveSources.current = event.data.sources;
+          setLive((l) => l && { ...l, sources: event.data.sources });
+        } else if (event.event === "activity") {
+          liveActivity.current = [...liveActivity.current, event.data];
+          setLive((l) => l && { ...l, activity: liveActivity.current });
+          if (["write_file", "edit_file", "delete_file", "run_command"].includes(event.data.tool)) refreshFiles(chatId);
+        } else if (event.event === "token") {
+          liveText.current += event.data.text;
+          setLive((l) => l && { ...l, text: liveText.current });
+        } else {
+          const { message, error } = event.data;
+          setMessages((list) => [...list, message]);
+          if (error) setErrors((all) => ({ ...all, [message.id]: error }));
+        }
+      }, controller.signal);
+    } catch (e) {
+      if (controller.signal.aborted) {
+        // Stopped: the server saves what arrived; show the same until the chat is next loaded.
+        if (started && active.current) {
+          setMessages((list) => [...list, { id: `stopped-${Date.now()}`, role: "assistant", content: liveText.current,
+            agent: null, model: null, status: liveText.current ? "partial" : "failed", sources: liveSources.current,
+            activity: liveActivity.current, created_at: "" }]);
+        }
+      } else {
+        if (!started) setDraft(text);  // nothing was saved, so the question goes back into the box
+        fail(e);
+      }
+    } finally {
+      setLive(null);
+      abort.current = null;
+      refreshChats();
+      if (active.current) refreshFiles(active.current);
+    }
+  }
+
+  const title = chats.find((c) => c.id === activeId)?.title ?? "New chat";
+  return (
+    <div className={`chat-screen${sidebarOpen ? " sidebar-open" : ""}${filesOpen && activeId ? " files-open" : ""}`}>
+      <Sidebar
+        me={me}
+        chats={chats}
+        activeId={activeId}
+        onOpen={openChat}
+        onChanged={refreshChats}
+        onDeleted={(id) => { if (id === activeId) openChat(null); refreshChats(); }}
+        onError={fail}
+        onSignedOut={onSignedOut}
+      />
+      <button className="scrim" aria-label="Close the chat list" onClick={() => setSidebarOpen(false)} tabIndex={-1} />
+      <main className="chat">
+        <header className="chat-head">
+          <button className="icon-button menu-button" aria-label="Show chats" onClick={() => setSidebarOpen(true)}>
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+          </button>
+          <h1>{title}</h1>
+          {files.length > 0 && (
+            <button className="files-button" aria-expanded={filesOpen} onClick={() => setFilesOpen((open) => !open)}>
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h4l1.5 1.5H14v8H2z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>
+              Files <span className="count">{files.length}</span>
+            </button>
+          )}
+        </header>
+        <Transcript messages={messages} live={live} errors={errors} onPick={send} />
+        <div className="composer-wrap">
+          {notice && <p className="notice" role="alert">{notice}</p>}
+          <Composer
+            agents={agents}
+            agent={agent}
+            onAgent={setAgent}
+            draft={draft}
+            onDraft={setDraft}
+            busy={!!live}
+            onSend={() => send(draft)}
+            onStop={() => abort.current?.abort()}
+          />
+        </div>
+      </main>
+      {filesOpen && activeId && files.length > 0 && (
+        <FilesPanel chatId={activeId} title={title} files={files} onClose={() => setFilesOpen(false)} onError={fail} />
+      )}
+    </div>
+  );
+}

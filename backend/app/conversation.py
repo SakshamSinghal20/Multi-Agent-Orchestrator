@@ -9,7 +9,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from app.agents import ask_llm
+from app.llm import ask_llm
 from app.auth import enforce_chat_limit, require_run_owner
 from app.constraints import explicit_budget
 from app.db import ChatTurn, Plan, Run, SessionLocal, Step

@@ -16,7 +16,8 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
-from app.agents import ask_llm, extract_requirements, prompt
+from app.agents import extract_requirements
+from app.llm import ask_llm, prompt
 from app.config import settings
 from app.constraints import constrain_requirements, explicit_budget
 from app.db import Plan as SavedPlan, Run, SessionLocal, Step

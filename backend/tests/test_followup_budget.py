@@ -1,6 +1,6 @@
 import pytest
 
-from app import agents, followup
+from app import agents, followup, llm
 from app.runtime import research_session
 
 
@@ -28,7 +28,7 @@ def test_schema_repairs_spend_the_shared_model_budget(monkeypatch):
             if len(invoked) == 1:
                 raise OutputParserException("Invalid shape", llm_output="bad")
             return agents.FoundSpecs(specs=[])
-    monkeypatch.setattr(agents, "init_chat_model", lambda *a, **kw: Model())
+    monkeypatch.setattr(llm, "init_chat_model", lambda *a, **kw: Model())
     budget = followup.Budget()
     with research_session("budget-test") as session:
         with followup.model_budget(budget):
@@ -58,8 +58,8 @@ def test_hosted_followup_calls_do_not_retry_past_the_deadline(monkeypatch):
             return self
         def invoke(self, messages):
             return agents.FoundSpecs(specs=[])
-    monkeypatch.setattr(agents, "settings", replace(agents.settings, llm_model="groq:test", llm_fallbacks=()))
-    monkeypatch.setattr(agents, "init_chat_model", lambda *a, **kw: seen.append(kw) or Model())
+    monkeypatch.setattr(llm, "settings", replace(llm.settings, llm_model="groq:test", llm_fallbacks=()))
+    monkeypatch.setattr(llm, "init_chat_model", lambda *a, **kw: seen.append(kw) or Model())
     agents.ask_llm(agents.FoundSpecs, "Extract", "Sources")
     with followup.model_budget(followup.Budget()):
         agents.ask_llm(agents.FoundSpecs, "Extract", "Sources")
@@ -81,9 +81,9 @@ def test_failed_model_hands_over_to_fallbacks_and_metrics_name_who_answered(monk
             if self.name in failures:
                 raise failures[self.name]
             return agents.FoundSpecs(specs=[])
-    monkeypatch.setattr(agents, "settings", replace(agents.settings, llm_model="groq:big",
+    monkeypatch.setattr(llm, "settings", replace(llm.settings, llm_model="groq:big",
                                                     llm_fallbacks=("groq:small", "ollama:local")))
-    monkeypatch.setattr(agents, "init_chat_model", lambda name, **kw: Model(name, kw))
+    monkeypatch.setattr(llm, "init_chat_model", lambda name, **kw: Model(name, kw))
     with research_session("fallback-test") as session:
         agents.ask_llm(agents.FoundSpecs, "Extract", "Sources")
         metrics = session.snapshot()["operations"]
@@ -99,7 +99,7 @@ def test_failed_model_hands_over_to_fallbacks_and_metrics_name_who_answered(monk
     failures.clear()
     failures["groq:big"] = OutputParserException("bad shape", llm_output="{")
     with pytest.raises(OutputParserException):  # a malformed reply is repaired on the same model, never handed over
-        agents.invoke_chain(agents.FoundSpecs, [])
+        llm.invoke_chain(agents.FoundSpecs, [])
     assert calls == [("groq:big", 0)]
 
 

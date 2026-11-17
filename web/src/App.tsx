@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Account, ApiError, AuthConfig, api } from "./api";
 import AuthScreen from "./AuthScreen";
-import Workspace from "./Workspace";
+import ChatScreen from "./ChatScreen";
 
 export default function App() {
   const [config, setConfig] = useState<AuthConfig | null>(null);
@@ -23,5 +23,5 @@ export default function App() {
   if (failed) return <p className="boot-error">{failed}</p>;
   if (me === undefined || !config) return null;
   if (me === null) return <AuthScreen config={config} onSignedIn={setMe} />;
-  return <Workspace me={me} onSignedOut={() => setMe(null)} />;
+  return <ChatScreen me={me} onSignedOut={() => setMe(null)} />;
 }

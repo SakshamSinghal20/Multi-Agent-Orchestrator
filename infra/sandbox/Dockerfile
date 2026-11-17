@@ -1,4 +1,4 @@
-# The coding agent's sandbox (backend/app/coding.py): languages and common libraries, preinstalled because commands run
+# The Code agent's sandbox (backend/app/assistant/workspace.py): languages and common libraries, preinstalled because commands run
 # with no network. Build: docker build -t orchestrator-sandbox infra/sandbox
 FROM node:22-bookworm-slim
 # Go from go.dev rather than Debian, whose golang-go is 1.19; the checksums are go.dev's, checked before unpacking.

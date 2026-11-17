@@ -1,5 +1,7 @@
+import json
 import os
 import tempfile
+import uuid
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
@@ -55,3 +57,54 @@ def db():
 
     with SessionLocal() as session:
         yield session
+
+
+# --- the assistant: two signed-up users, a scripted model, and reading a streamed reply ---
+
+@pytest.fixture
+def people(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    monkeypatch.setenv("AUTH_MODE", "accounts")
+    monkeypatch.setenv("AUTH_LOGIN_ATTEMPTS", "1000")
+    clients = []
+    for _ in range(2):
+        client = TestClient(app, client=(f"203.0.113.{uuid.uuid4().int % 250}", 1), headers={"Origin": "http://testserver"})
+        assert client.post("/api/v1/auth/signup", json={"email": f"u{uuid.uuid4().hex[:10]}@example.com",
+                                                        "password": "correct horse battery"}).status_code == 201
+        clients.append(client)
+    return clients
+
+
+@pytest.fixture
+def model(monkeypatch):
+    """Records what the Chat and Search agents send and replies with the scripted tokens (an Exception item raises
+    there). Structured calls (routing, search queries) answer `route` (default chat) and one query."""
+    from app.assistant import chat_agent, registry, search_agent
+    seen = {"script": ["Hello", ", world"]}
+
+    def stream(messages):
+        seen["messages"] = messages
+        for item in seen["script"]:
+            if isinstance(item, Exception):
+                raise item
+            yield "groq:test", item
+    monkeypatch.setattr(chat_agent, "stream_chain", stream)
+    monkeypatch.setattr(search_agent, "stream_chain", stream)
+
+    def ask(schema, system, human):
+        seen.setdefault("asked", []).append(human)
+        return schema(agent=seen.get("route", "chat")) if "agent" in schema.model_fields else schema(queries=["q one"])
+    monkeypatch.setattr(registry, "ask_llm", ask)
+    monkeypatch.setattr(search_agent, "ask_llm", ask)
+    return seen
+
+
+def events(response):
+    """A streamed reply's Server-Sent Events as (name, data) pairs."""
+    out = []
+    for block in response.text.strip().split("\n\n"):
+        name, data = block.split("\n", 1)
+        out.append((name.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return out
