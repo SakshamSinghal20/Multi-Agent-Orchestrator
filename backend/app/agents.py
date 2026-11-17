@@ -34,6 +34,32 @@ def prompt(name: str) -> str:
     return (PROMPTS_DIR / f"{name}.md").read_text(encoding="utf-8")
 
 
+def chat_model(name: str, last: bool):
+    if name.startswith("ollama:"):
+        return init_chat_model(name, temperature=0, reasoning=False, num_ctx=8192,
+                               client_kwargs={"timeout": model_timeout()})
+    # Hosted: an earlier model in the chain hands over at once instead of waiting out a rate limit
+    # (Groq counts limits per model); the last one retries with backoff.
+    return init_chat_model(name, temperature=0, timeout=model_timeout(60), max_retries=model_retries() if last else 0)
+
+
+def invoke_chain(schema: type[BaseModel], messages):
+    """Tries LLM_MODEL, then each LLM_FALLBACKS model, on any failure but a malformed reply (repaired by the caller)
+    or a spent follow-up budget (model_timeout raises it before each attempt). Metrics record which model answered."""
+    chain = (settings.llm_model, *settings.llm_fallbacks)
+    for position, name in enumerate(chain):
+        try:
+            with measure(f"model.{name}"):
+                return chat_model(name, position == len(chain) - 1).with_structured_output(
+                    schema, method="json_schema").invoke(messages)
+        except (OutputParserException, BudgetExhausted):
+            raise
+        except Exception:
+            if position == len(chain) - 1:
+                raise
+    raise AssertionError("unreachable: the last model's failure is re-raised")
+
+
 def ask_llm(schema: type[BaseModel], system: str, human: str):
     """One structured LLM call. reasoning=False turns thinking off and num_ctx/client_kwargs bound memory and time
     (ChatOllama options). With thinking off, Ollama doesn't enforce the json_schema format, so the schema is also in
@@ -46,14 +72,7 @@ def ask_llm(schema: type[BaseModel], system: str, human: str):
         try:
             charge_model_call()
             with measure("llm"):
-                if settings.llm_model.startswith("ollama:"):
-                    llm = init_chat_model(settings.llm_model, temperature=0, reasoning=False, num_ctx=8192,
-                                          client_kwargs={"timeout": model_timeout()})
-                else:  # hosted providers: retries back off on rate limits (Groq's free tier is 8k tokens/min)
-                    llm = init_chat_model(settings.llm_model, temperature=0, timeout=model_timeout(60),
-                                          max_retries=model_retries())
-                llm = llm.with_structured_output(schema, method="json_schema")
-                return llm.invoke(messages)
+                return invoke_chain(schema, messages)
         finally:
             MODEL_LOCK.release()
     try:

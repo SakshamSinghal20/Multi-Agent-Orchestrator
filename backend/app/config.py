@@ -18,6 +18,7 @@ def _required(name: str) -> str:
 class Settings:
     database_url: str
     llm_model: str  # "provider:model" for langchain's init_chat_model
+    llm_fallbacks: tuple[str, ...]  # tried in order when llm_model fails
     # Where notify.email sends. The defaults point at Mailpit from compose.yaml; set a user to log in over STARTTLS.
     smtp_host: str
     smtp_port: int
@@ -31,6 +32,7 @@ class Settings:
 settings = Settings(
     database_url=_required("DATABASE_URL"),
     llm_model=os.environ.get("LLM_MODEL", "").strip() or "ollama:qwen3.5:9b",
+    llm_fallbacks=tuple(m.strip() for m in os.environ.get("LLM_FALLBACKS", "").split(",") if m.strip()),
     smtp_host=os.environ.get("SMTP_HOST", "").strip() or "127.0.0.1",
     smtp_port=int(os.environ.get("SMTP_PORT", "").strip() or 1025),
     smtp_user=os.environ.get("SMTP_USER", "").strip(),

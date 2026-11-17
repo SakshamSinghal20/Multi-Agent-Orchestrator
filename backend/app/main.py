@@ -83,14 +83,17 @@ def index():
 
 
 def model_available() -> bool:
-    """Whether the planner's Ollama model is pulled. Other providers aren't checked locally."""
-    provider, _, model = settings.llm_model.partition(":")
-    if provider != "ollama":
-        return True
-    try:
-        return any(m.model == model for m in ollama.Client(timeout=3).list().models)
-    except Exception:
-        return False
+    """Whether any model in the chain can answer: an Ollama model must be pulled; hosted ones aren't checked locally."""
+    for name in (settings.llm_model, *settings.llm_fallbacks):
+        provider, _, model = name.partition(":")
+        if provider != "ollama":
+            return True
+        try:
+            if any(m.model == model for m in ollama.Client(timeout=3).list().models):
+                return True
+        except Exception:
+            pass
+    return False
 
 
 @app.get("/health")
