@@ -21,7 +21,7 @@ from app.schemas import Criterion, Needs, Requirements
 from app.stores import short_name
 from app.evidence import Evidence, Verification, capture_evidence, normalize, product_identity, resolve_product_ids, valid_evidence
 from app.runtime import SourceText, source_time, measure, current_session
-from app.followup import BudgetExhausted, current_budget, model_budget, charge_model_call, model_timeout
+from app.followup import BudgetExhausted, current_budget, model_budget, charge_model_call, model_timeout, model_retries
 
 if TYPE_CHECKING:
     from app.tools import Call
@@ -50,7 +50,8 @@ def ask_llm(schema: type[BaseModel], system: str, human: str):
                     llm = init_chat_model(settings.llm_model, temperature=0, reasoning=False, num_ctx=8192,
                                           client_kwargs={"timeout": model_timeout()})
                 else:  # hosted providers: retries back off on rate limits (Groq's free tier is 8k tokens/min)
-                    llm = init_chat_model(settings.llm_model, temperature=0, timeout=model_timeout(), max_retries=6)
+                    llm = init_chat_model(settings.llm_model, temperature=0, timeout=model_timeout(60),
+                                          max_retries=model_retries())
                 llm = llm.with_structured_output(schema, method="json_schema")
                 return llm.invoke(messages)
         finally:

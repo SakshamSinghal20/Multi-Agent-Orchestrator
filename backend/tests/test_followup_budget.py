@@ -50,6 +50,22 @@ def test_followup_budget_is_shared_only_within_one_invocation():
         assert followup.current_budget().searches == 0
 
 
+def test_hosted_followup_calls_do_not_retry_past_the_deadline(monkeypatch):
+    from dataclasses import replace
+    seen = []
+    class Model:
+        def with_structured_output(self, *a, **kw):
+            return self
+        def invoke(self, messages):
+            return agents.FoundSpecs(specs=[])
+    monkeypatch.setattr(agents, "settings", replace(agents.settings, llm_model="groq:test"))
+    monkeypatch.setattr(agents, "init_chat_model", lambda *a, **kw: seen.append(kw) or Model())
+    agents.ask_llm(agents.FoundSpecs, "Extract", "Sources")
+    with followup.model_budget(followup.Budget()):
+        agents.ask_llm(agents.FoundSpecs, "Extract", "Sources")
+    assert [(kw["max_retries"], kw["timeout"] <= 60) for kw in seen] == [(6, True), (0, True)]
+
+
 def test_followup_model_timeout_shrinks_with_remaining_budget(monkeypatch):
     clock = [0.0]
     monkeypatch.setattr(followup.time, "monotonic", lambda: clock[0])

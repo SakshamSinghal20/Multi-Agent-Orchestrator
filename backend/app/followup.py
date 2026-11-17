@@ -79,3 +79,8 @@ def model_timeout(default=300):
         budget.check()
         return max(0.1, min(default, budget.seconds - (time.monotonic() - budget.started)))
     return default
+
+
+def model_retries(default=6):
+    """Client-side retries multiply the request timeout, so a follow-up call gets one attempt within its deadline."""
+    return 0 if _active.get() else default
