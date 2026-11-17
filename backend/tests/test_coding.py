@@ -84,11 +84,11 @@ def test_unpack_keeps_only_regular_files_within_limits(workspace, monkeypatch):
 def test_run_reports_a_missing_sandbox(workspace, monkeypatch):
     def no_docker(*a, **k):
         raise FileNotFoundError("docker")
-    monkeypatch.setattr(coding.subprocess, "run", no_docker)
+    monkeypatch.setattr(coding.subprocess, "Popen", no_docker)
     result, step = coding.run_tool(workspace, "run_command", {"command": "ls"})
     assert result.startswith("The sandbox isn't available") and step["ok"] is False
-    monkeypatch.setattr(coding.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 125, b"", b"Unable to find image"))
-    assert "Unable to find image" in coding.run_tool(workspace, "run_command", {"command": "ls"})[0]
+    monkeypatch.setattr(coding.subprocess, "Popen", lambda *a, **k: no_docker())
+    assert "Docker isn't installed" in coding.run_tool(workspace, "run_command", {"command": "ls"})[0]
 
 
 def test_tools_report_errors_to_the_model(workspace):
@@ -201,6 +201,26 @@ def test_the_real_sandbox_runs_code_without_network_or_host_links(workspace):
     assert [f["path"] for f in workspace.files()] == ["main.py"]
     code, output = workspace.run("python3 -c \"import socket; socket.create_connection(('1.1.1.1', 53), 3)\"")
     assert code != 0 and "Network is unreachable" in output
+    # A sparse file claims gigabytes without using the disk; it must not come back or fill the API's memory.
+    assert workspace.run("truncate -s 10G sparse.bin && truncate -s 4M small.bin")[0] == 0
+    assert sorted(f["path"] for f in workspace.files()) == ["main.py", "small.bin"]
+
+
+def test_a_missing_image_is_reported(workspace, monkeypatch):
+    if not shutil.which("docker"):
+        pytest.skip("docker isn't installed")
+    monkeypatch.setattr(coding, "SANDBOX_IMAGE", "orchestrator-sandbox-that-does-not-exist")
+    result, step = coding.run_tool(workspace, "run_command", {"command": "ls"})
+    assert result.startswith("The sandbox isn't available") and "orchestrator-sandbox-that-does-not-exist" in result
+
+
+def test_output_over_the_cap_is_refused(workspace, monkeypatch):
+    if subprocess.run(["docker", "image", "inspect", coding.SANDBOX_IMAGE], capture_output=True).returncode:
+        pytest.skip("the sandbox image isn't built")
+    workspace.write("keep.py", "")
+    monkeypatch.setattr(coding, "MAX_OUTPUT_BYTES", 3_000_000)
+    result, step = coding.run_tool(workspace, "run_command", {"command": "head -c 4000000 /dev/urandom > big.bin"})
+    assert "nothing was kept" in result and [f["path"] for f in workspace.files()] == ["keep.py"]
 
 
 def test_the_tool_loop_waits_out_a_rate_limit(people, model, turns, monkeypatch):  # noqa: F811

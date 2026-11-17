@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import threading
 import time
 import uuid
@@ -30,6 +31,7 @@ MAX_WRITE_CHARS = 200_000  # one file the model writes
 MAX_FILE_BYTES = 5_000_000  # one file a run produces; bigger ones (build output) are left behind
 MAX_WORKSPACE_BYTES = 50_000_000  # the sandbox's /workspace tmpfs is 64 MB
 MAX_FILES = 500
+MAX_OUTPUT_BYTES = MAX_WORKSPACE_BYTES + 10_000_000  # a run's whole output archive, read into memory
 READ_CHARS = 8_000  # what read_file shows the model; Groq's free tier allows 8k tokens a minute
 OUTPUT_CHARS = 3_000  # the end of a command's output, for the model
 MAX_ROUNDS = 12  # model turns that may call tools before it must answer
@@ -134,25 +136,57 @@ class Workspace:
 
     def _run(self, command: str) -> tuple[int, str]:
         name = f"sandbox-{uuid.uuid4().hex[:12]}"
+        # Only files whose size (as reported, so a sparse 10 GB file counts as 10 GB) fits MAX_FILE_BYTES go back.
         script = ("tar -xf - -C /workspace && cd /workspace && "
                   f'timeout -s KILL {RUN_SECONDS} sh -c "$CMD" </dev/null >/tmp/.out 2>&1; echo $? >/tmp/.code; '
-                  "tail -c 8000 /tmp/.out >/tmp/.tail; tar -cf - -C / tmp/.tail tmp/.code workspace")
+                  "tail -c 8000 /tmp/.out >/tmp/.tail; cd / && "
+                  f"find workspace -type f -size -{MAX_FILE_BYTES // 1024 + 1}k -print0 >/tmp/.list; "
+                  "tar -cf - --null -T /tmp/.list tmp/.tail tmp/.code 2>/dev/null")
         args = ["docker", "run", "-i", "--rm", "--name", name, "--network", "none", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "512m",
                 "--memory-swap", "512m", "--cpus", "1", "--read-only", "--user", "1000:1000",
                 "--tmpfs", "/workspace:rw,exec,size=64m,uid=1000,gid=1000,mode=0755",
                 "--tmpfs", "/tmp:rw,exec,size=64m,uid=1000,gid=1000,mode=1777",
                 "-e", f"CMD={command}", SANDBOX_IMAGE, "sh", "-c", script]
+        data, error = self._stream(name, args)
+        if not data:
+            raise SandboxUnavailable(error or "the sandbox didn't start")
+        return self._unpack(data)
+
+    def _stream(self, name: str, args: list[str]) -> tuple[bytes, str]:
+        """Runs the container and reads its output archive as it arrives, killing it past MAX_OUTPUT_BYTES or
+        RUN_SECONDS + 30, so a run can't make the API hold more than that in memory or wait forever."""
+        def kill():
+            subprocess.run(["docker", "kill", name], capture_output=True, timeout=30)
+            proc.kill()
         try:
-            done = subprocess.run(args, input=self.archive(), capture_output=True, timeout=RUN_SECONDS + 30)
+            errors = tempfile.TemporaryFile()  # a file, so a chatty stderr can't fill a pipe and stall the run
+            proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors)
         except FileNotFoundError:
             raise SandboxUnavailable("Docker isn't installed where the API runs")
-        except subprocess.TimeoutExpired:
-            subprocess.run(["docker", "kill", name], capture_output=True, timeout=30)
-            return 137, f"(the sandbox was stopped after {RUN_SECONDS + 30} seconds)"
-        if not done.stdout:
-            raise SandboxUnavailable(done.stderr.decode(errors="replace").strip()[-500:] or "the sandbox didn't start")
-        return self._unpack(done.stdout)
+        watchdog = threading.Timer(RUN_SECONDS + 30, kill)
+        watchdog.start()
+        try:
+            try:
+                proc.stdin.write(self.archive())
+                proc.stdin.close()
+            except BrokenPipeError:  # the container never started; its error is in stderr
+                pass
+            data = bytearray()
+            while chunk := proc.stdout.read(1 << 16):
+                data += chunk
+                if len(data) > MAX_OUTPUT_BYTES:
+                    kill()
+                    raise SandboxUnavailable(f"the run left over {MAX_OUTPUT_BYTES // 1_000_000} MB of files; "
+                                             "nothing was kept")
+            proc.wait()
+            if not watchdog.is_alive():
+                raise SandboxUnavailable(f"the sandbox was stopped after {RUN_SECONDS + 30} seconds; nothing was kept")
+            errors.seek(0)
+            return bytes(data), errors.read(4000).decode(errors="replace").strip()[-500:]
+        finally:
+            watchdog.cancel()
+            errors.close()
 
     def _unpack(self, data: bytes) -> tuple[int, str]:
         """Replaces the workspace with the regular files in the run's output archive that fit the limits."""
