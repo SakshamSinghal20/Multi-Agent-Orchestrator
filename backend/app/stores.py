@@ -5,6 +5,7 @@ are fetched with headless Chromium (Playwright). Croma is left out: it blocks he
 
 import json
 import re
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from urllib.parse import quote_plus, urlsplit
@@ -116,17 +117,33 @@ def short_name(name: str) -> str:
     return " ".join(re.split(r"[,(|]| - | with ", name)[0].split()[:8])
 
 
+MAX_PAGE_BYTES = 5_000_000  # store search pages run to a few MB; anything bigger isn't a page worth reading
+FETCH_SECONDS = 30  # the whole download; httpx's timeout only bounds each wait, so a slow drip could run forever
+
+
 def fetch_http(url: str, allowed: Callable[[str], bool] | None = None) -> str:
-    """`allowed` is checked for every request, redirects included."""
+    """`allowed` is checked for every request, redirects included. URLs come from search results, so a body that
+    isn't text, is over MAX_PAGE_BYTES or takes over FETCH_SECONDS is refused (ValueError) rather than read."""
     def check(request: httpx.Request) -> None:
         if allowed and not allowed(str(request.url)):
             raise ValueError(f"refused to fetch {request.url}")
 
+    started = time.monotonic()
     with httpx.Client(headers={"User-Agent": USER_AGENT, "Accept-Language": "en-IN,en;q=0.9"},
                       follow_redirects=True, timeout=15, event_hooks={"request": [check]}) as client:
-        response = client.get(url)
-    response.raise_for_status()
-    return response.text
+        with client.stream("GET", url) as response:
+            response.raise_for_status()
+            kind = response.headers.get("content-type", "text/html").lower()
+            if not (kind.startswith("text/") or any(t in kind for t in ("html", "xml", "json"))):
+                raise ValueError(f"not a text page ({kind}): {url}")
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body += chunk
+                if len(body) > MAX_PAGE_BYTES:
+                    raise ValueError(f"page over {MAX_PAGE_BYTES} bytes: {url}")
+                if time.monotonic() - started > FETCH_SECONDS:
+                    raise ValueError(f"page took over {FETCH_SECONDS}s: {url}")
+            return bytes(body).decode(response.encoding or "utf-8", errors="replace")
 
 
 def fetch_browser(url: str, allowed: Callable[[str], bool] | None = None) -> str:

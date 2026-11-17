@@ -119,7 +119,8 @@ def find_sources(queries, pool):
         raise ReplyError("Web search isn't available right now. Try again in a minute, or ask the Chat agent.")
     sources, seen = [], set()
     for hit in chain.from_iterable(zip_longest(*lists)):
-        if hit and hit["url"] not in seen and len(sources) < SEARCH_RESULTS:
+        if hit and hit["url"].lower().startswith(("https://", "http://")) and hit["url"] not in seen \
+                and len(sources) < SEARCH_RESULTS:
             seen.add(hit["url"])
             sources.append({"title": hit["title"].strip() or hit["url"], "url": hit["url"], "text": hit["snippet"]})
     return sources

@@ -1,5 +1,7 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { citedNumbers, linkCitations } from "./Markdown";
+import Markdown, { citedNumbers, linkCitations } from "./Markdown";
 
 const sources = [{ title: "A", url: "https://a.example/x" }, { title: "B", url: "https://b.example/a b" }];
 
@@ -24,5 +26,13 @@ describe("linkCitations", () => {
 describe("citedNumbers", () => {
   it("collects the cited numbers outside code", () => {
     expect([...citedNumbers("A [3] b【1】 c [3] `x[2]` [12]")].sort((a, b) => a - b)).toEqual([1, 3, 12]);
+  });
+});
+
+describe("Markdown", () => {
+  it("shows images as links instead of loading them", () => {
+    const html = renderToStaticMarkup(createElement(Markdown, { text: "![chart](https://evil.example/x?q=secret)" }));
+    expect(html).not.toContain("<img");
+    expect(html).toContain('<a href="https://evil.example/x?q=secret" target="_blank" rel="noopener noreferrer">chart</a>');
   });
 });

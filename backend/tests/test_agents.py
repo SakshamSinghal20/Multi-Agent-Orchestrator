@@ -183,6 +183,28 @@ def test_a_redirect_to_a_private_address_is_refused(monkeypatch):
         stores.fetch_http("http://8.8.8.8/", allowed=web.is_public)
 
 
+def test_fetch_refuses_huge_slow_and_non_text_bodies(monkeypatch):
+    def handler(request):
+        if request.url.path == "/huge":
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=iter([b"x" * 1_000_000] * 6))
+        if request.url.path == "/slow":
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=iter([b"a", b"b"]))
+        if request.url.path == "/video":
+            return httpx.Response(200, headers={"content-type": "video/mp4"}, content=b"\0" * 10)
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, content="<p>café</p>".encode())
+
+    real = httpx.Client
+    monkeypatch.setattr(stores.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    assert stores.fetch_http("http://example.com/ok") == "<p>café</p>"
+    with pytest.raises(ValueError, match="over 5000000 bytes"):
+        stores.fetch_http("http://example.com/huge")
+    with pytest.raises(ValueError, match="not a text page"):
+        stores.fetch_http("http://example.com/video")
+    monkeypatch.setattr(stores, "FETCH_SECONDS", -1)
+    with pytest.raises(ValueError, match="took over"):
+        stores.fetch_http("http://example.com/slow")
+
+
 def test_excerpt_keeps_the_text_around_the_focus_words():
     text = "Menu " * 300 + "Processor: Intel Core i5-13420H. " + "Offer " * 300 + "Memory: 16 GB. Programmers love it."
     found = web.excerpt(text, ["Processor", "RAM", "Memory"], limit=2000)

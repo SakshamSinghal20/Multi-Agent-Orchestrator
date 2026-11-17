@@ -48,6 +48,11 @@ export default function Markdown({ text, sources = [] }: { text: string; sources
               ? <a {...props} className="cite" title={source.title} target="_blank" rel="noopener noreferrer" />
               : <a {...props} title={title} target="_blank" rel="noopener noreferrer" />;
           },
+          // Images aren't loaded: a page the Search agent read could tell the model to embed one whose address
+          // carries the conversation off to another server. The image shows as a link instead.
+          img: ({ src, alt }) => typeof src === "string" && src
+            ? <a href={src} target="_blank" rel="noopener noreferrer">{alt || "Image"}</a>
+            : null,
           table: ({ node: _node, ...props }) => <div className="table-scroll"><table {...props} /></div>,
         }}
       >

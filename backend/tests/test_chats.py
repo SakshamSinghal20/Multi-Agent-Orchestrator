@@ -196,8 +196,9 @@ def web_results(monkeypatch):
         seen["searched"].append(query)
         if isinstance(seen.get("search"), Exception):
             raise seen["search"]
-        return [{"title": f"{query} {i}", "url": f"https://example.com/{query[-1]}{i}" if i else "https://example.com/same",
-                 "snippet": f"snippet {query} {i}"} for i in range(n)]
+        return [{"title": "bad", "url": "javascript:alert(1)", "snippet": ""}] + [
+            {"title": f"{query} {i}", "url": f"https://example.com/{query[-1]}{i}" if i else "https://example.com/same",
+             "snippet": f"snippet {query} {i}"} for i in range(n)]
 
     def read(url):
         page = seen["pages"].get(url, "")
@@ -247,7 +248,7 @@ def test_search_follow_ups_get_written_queries_and_mix_results(people, model, we
     assert "User: Tell me about the Pixel 9" in query_call and "New message:\nand its price?" in query_call
     urls = [s["url"] for s in got["sources"]["sources"]]
     assert urls[:3] == ["https://example.com/same", "https://example.com/a1", "https://example.com/b1"]  # interleaved, no repeats
-    assert len(urls) == len(set(urls)) == chats.SEARCH_RESULTS
+    assert len(urls) == len(set(urls)) == chats.SEARCH_RESULTS and "javascript:alert(1)" not in urls  # http(s) only
 
 
 def test_search_reports_an_unavailable_search_service(people, model, web_results):

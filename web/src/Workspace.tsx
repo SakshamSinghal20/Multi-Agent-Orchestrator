@@ -271,7 +271,8 @@ function Composer({ agents, agent, onAgent, draft, onDraft, busy, onSend, onStop
  * was searched stays visible. */
 function Sources({ sources, text, live }: { sources: Source[]; text: string; live: boolean }) {
   const cited = citedNumbers(text);
-  const shown = sources.map((s, i) => ({ ...s, n: i + 1 })).filter((s) => cited.has(s.n) || (!cited.size && !live));
+  const shown = sources.map((s, i) => ({ ...s, n: i + 1 }))
+    .filter((s) => /^https?:\/\//i.test(s.url) && (cited.has(s.n) || (!cited.size && !live)));
   if (!shown.length) return null;
   return (
     <ol className="sources" aria-label="Sources">
