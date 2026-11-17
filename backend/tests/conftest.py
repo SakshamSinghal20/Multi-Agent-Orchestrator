@@ -1,4 +1,5 @@
 import os
+import tempfile
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
@@ -12,6 +13,8 @@ assert TEST_URL.database and TEST_URL.database.endswith("_test"), "Refusing to d
 os.environ["DATABASE_URL"] = TEST_URL.render_as_string(hide_password=False)
 # Tests start in local mode whatever .env says (load_dotenv doesn't override); account tests switch it themselves.
 os.environ["AUTH_MODE"] = "local"
+# The Code agent's workspaces go to a throwaway folder, never the dev data/ folder.
+os.environ["WORKSPACES_DIR"] = tempfile.mkdtemp(prefix="workspaces-")
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402

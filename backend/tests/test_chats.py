@@ -148,7 +148,7 @@ def test_message_validation_and_daily_limit(people, model, monkeypatch):
 
 
 def test_agents_list_and_router(people, monkeypatch):
-    assert [a["id"] for a in people[0].get("/api/v1/agents").json()] == ["chat", "search"]
+    assert [a["id"] for a in people[0].get("/api/v1/agents").json()] == ["chat", "search", "code"]
     monkeypatch.setattr(chats, "AGENTS", {"chat": chats.AGENTS["chat"]})
     assert chats.route("anything", "auto") == "chat"  # one agent: no routing call
     two = {**chats.AGENTS, "code": chats.Agent("code", "Code", "Writes and runs code.", chats.chat_reply)}
@@ -185,6 +185,14 @@ def test_stream_chain_hands_over_only_before_the_first_token(monkeypatch):
     behaviour.update({"groq:a": ["half", RuntimeError("dropped")]})
     with pytest.raises(RuntimeError, match="dropped"):
         list(agents.stream_chain([]))
+
+    class Limited(Exception):  # what the Groq and OpenAI clients raise for HTTP 429
+        status_code = 429
+        response = type("Response", (), {"status_code": 429, "headers": {"retry-after": "7"}})()
+    behaviour.update({"groq:a": [Limited("slow down")], "groq:b": [ConnectionError("down")]})
+    with pytest.raises(agents.RateLimited) as caught:
+        list(agents.stream_chain([]))
+    assert caught.value.seconds == 7 and "rate-limited" in chats.failure_text(caught.value)
 
 
 @pytest.fixture

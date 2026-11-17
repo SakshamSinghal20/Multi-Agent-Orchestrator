@@ -4,6 +4,10 @@ export type Account = { username: string; name: string | null; mode: "accounts" 
 export type AuthConfig = { mode: "accounts" | "local"; google: boolean };
 export type AgentInfo = { id: string; label: string; description: string };
 export type Source = { title: string; url: string };
+/** One tool call by the Code agent. */
+export type Step = { tool: string; target: string; ok: boolean; detail: string; exit?: number };
+export type FileEntry = { path: string; size: number };
+export type FileContent = FileEntry & { content: string | null };
 export type ChatSummary = { id: string; title: string; created_at: string; updated_at: string };
 export type Message = {
   id: string;
@@ -13,6 +17,7 @@ export type Message = {
   model: string | null;
   status: "complete" | "partial" | "failed";
   sources: Source[] | null;
+  activity: Step[] | null;
   created_at: string;
 };
 export type ChatDetail = ChatSummary & { messages: Message[] };
@@ -38,6 +43,11 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
 
+/** A workspace file's API path, each segment encoded. */
+export function filePath(chatId: string, path: string) {
+  return `/chats/${chatId}/files/${path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 export const json = (method: string, body?: unknown): RequestInit => ({
   method,
   body: body === undefined ? undefined : JSON.stringify(body),
@@ -49,6 +59,7 @@ export type StreamEvent =
   | { event: "start"; data: { agent: string; user_message: Message } }
   | { event: "status"; data: { text: string } }
   | { event: "sources"; data: { sources: Source[] } }
+  | { event: "activity"; data: Step }
   | { event: "token"; data: { text: string } }
   | { event: "done" | "error"; data: { message: Message; error: string | null } };
 

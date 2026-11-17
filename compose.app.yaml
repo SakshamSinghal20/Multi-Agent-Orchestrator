@@ -24,6 +24,15 @@ services:
   api:
     <<: *app
     restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+psycopg://orchestrator:local-dev-only@postgres:5432/orchestrator
+      AUTH_MODE: ${AUTH_MODE:-accounts}
+      SEARXNG_URL: http://searxng:8080
+      OLLAMA_HOST: ${OLLAMA_HOST_DOCKER:-http://host.docker.internal:11434}
+      SMTP_HOST: ${SMTP_HOST_DOCKER:-mailpit}
+      WORKSPACES_DIR: /app/data/workspaces
+    volumes:
+      - workspaces:/app/data/workspaces  # the Code agent's files, kept when the container is rebuilt
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -56,3 +65,6 @@ services:
       timeout: 10s
       start_period: 30s
       retries: 3
+
+volumes:
+  workspaces:

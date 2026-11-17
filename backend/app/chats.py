@@ -5,10 +5,12 @@ agent chosen), then any of `status` (what the agent is doing), `sources` (what i
 arrives), then `done` or `error` (the saved assistant message). The assistant message is saved even when the reader
 disconnects or the model breaks mid-reply, with status `partial`.
 """
+import io
 import json
 import logging
 import re
 import uuid
+import zipfile
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass
@@ -23,7 +25,8 @@ from pydantic import BaseModel, ConfigDict, Field, create_model
 from sqlalchemy import func, select
 
 from app import web
-from app.agents import ask_llm, prompt, stream_chain
+from app.agents import Event, ask_llm, prompt, stream_chain
+from app.coding import Workspace, coding_reply
 from app.auth import current_owner, enforce_message_limit
 from app.db import Chat, ChatMessage, SessionLocal
 from app.stores import fetch_http
@@ -36,13 +39,6 @@ HISTORY_CHARS = 12_000  # ~3k tokens of earlier turns; Groq's free tier allows 8
 
 # --- agents and the router ---
 
-@dataclass(frozen=True)
-class Event:
-    """A step of a reply that isn't text, sent to the reader as its own SSE event (`status` or `sources`)."""
-    name: str
-    data: dict
-
-
 class ReplyError(Exception):
     """A failure whose message is written for the user."""
 
@@ -52,8 +48,8 @@ class Agent:
     id: str
     label: str
     description: str  # what the router reads to choose it
-    # (history, message) -> (model, text) pieces of the reply, with Events between them
-    reply: Callable[[list[BaseMessage], str], Iterator[tuple[str, str] | Event]]
+    # (history, message, chat id) -> (model, text) pieces of the reply, with Events between them
+    reply: Callable[[list[BaseMessage], str, uuid.UUID], Iterator[tuple[str, str] | Event]]
 
 
 def today():
@@ -71,7 +67,7 @@ def recent(messages: Sequence[BaseMessage], chars: int) -> list[BaseMessage]:
     return kept[::-1]
 
 
-def chat_reply(history, content):
+def chat_reply(history, content, chat_id=None):
     system = prompt("chat").replace("{today}", today())
     yield from stream_chain([SystemMessage(system), *history, HumanMessage(content)])
 
@@ -136,7 +132,7 @@ def read_sources(sources, queries, pool):
             pages[future]["text"] = f"{pages[future]['text']}\n{text}".strip()
 
 
-def search_reply(history, content):
+def search_reply(history, content, chat_id=None):
     queries = search_queries(history, content)
     yield Event("status", {"text": f"Searching the web for “{queries[0]}”"})
     pool = ThreadPoolExecutor(max_workers=READ_PAGES + 2)
@@ -159,6 +155,8 @@ AGENTS = {a.id: a for a in [
           "don't depend on recent events.", chat_reply),
     Agent("search", "Search", "Answers from the web with cited sources: news, recent events, prices, releases, "
           "schedules, sports, weather, and facts that may have changed or should be checked.", search_reply),
+    Agent("code", "Code", "Writes, runs and fixes code: programs, scripts, websites and small apps in any common "
+          "language, kept in a workspace for this conversation; also changes or explains code it wrote.", coding_reply),
 ]}
 
 
@@ -208,6 +206,7 @@ def chat_out(chat):
 def message_out(message):
     return {"id": str(message.id), "role": message.role, "content": message.content, "agent": message.agent,
             "model": message.model, "status": message.status, "sources": message.sources,
+            "activity": message.activity,
             "created_at": message.created_at.isoformat()}
 
 
@@ -259,7 +258,50 @@ def delete_chat(chat_id: uuid.UUID):
     with SessionLocal() as db:
         db.delete(owned(db, chat_id, lock=True))
         db.commit()
+    Workspace(chat_id).delete()
     return Response(status_code=204)
+
+
+# --- the Code agent's workspace ---
+
+@router.get("/chats/{chat_id}/files")
+def list_files(chat_id: uuid.UUID):
+    with SessionLocal() as db:
+        owned(db, chat_id)
+    return Workspace(chat_id).files()
+
+
+@router.get("/chats/{chat_id}/files/{path:path}")
+def read_file(chat_id: uuid.UUID, path: str):
+    """A file's text, or `content: null` for a binary file."""
+    with SessionLocal() as db:
+        owned(db, chat_id)
+    try:
+        data = Workspace(chat_id).read(path)
+    except (ValueError, FileNotFoundError):
+        raise HTTPException(404, "File not found")
+    try:
+        content = data.decode("utf-8")
+    except UnicodeDecodeError:
+        content = None
+    return {"path": path, "size": len(data), "content": content}
+
+
+@router.get("/chats/{chat_id}/workspace.zip")
+def download_workspace(chat_id: uuid.UUID):
+    with SessionLocal() as db:
+        title = owned(db, chat_id).title
+    workspace = Workspace(chat_id)
+    files = workspace.files()
+    if not files:
+        raise HTTPException(404, "The workspace is empty")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for f in files:
+            archive.writestr(f["path"], workspace.read(f["path"]))
+    name = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40] or "workspace"
+    return Response(buffer.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}.zip"'})
 
 
 # --- sending a message ---
@@ -305,13 +347,15 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
     agent = route(body.content, body.agent, past, previous)
 
     def events():
-        parts, model, sources, status, error = [], None, None, "streaming", None
+        parts, model, sources, activity, status, error = [], None, None, [], "streaming", None
         yield sse("start", {"agent": agent, "user_message": user_out})
         try:
-            for item in AGENTS[agent].reply(past, body.content):
+            for item in AGENTS[agent].reply(past, body.content, chat_id):
                 if isinstance(item, Event):
                     if item.name == "sources":
                         sources = item.data["sources"]
+                    elif item.name == "activity":
+                        activity.append(item.data)
                     yield sse(item.name, item.data)
                     continue
                 model, text = item
@@ -326,7 +370,8 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
                 status = "partial" if parts else "failed"
             with SessionLocal() as db:
                 saved = ChatMessage(chat_id=chat_id, role="assistant", content="".join(parts), agent=agent,
-                                    model=model, status=status, sources=sources)
+                                    model=model, status=status, sources=sources,
+                                    activity=activity or None)
                 db.add(saved)
                 db.execute(Chat.__table__.update().where(Chat.id == chat_id).values(updated_at=func.now()))
                 db.commit()

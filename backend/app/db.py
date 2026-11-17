@@ -168,6 +168,7 @@ class ChatMessage(Base):
     model: Mapped[str | None] = mapped_column(Text)  # which model in the chain answered
     status: Mapped[str] = mapped_column(Text)  # complete | partial (stopped or broke mid-reply) | failed
     sources: Mapped[list | None] = mapped_column(JSONB)  # [{title, url}] the reply cites as [1], [2], ...
+    activity: Mapped[list | None] = mapped_column(JSONB)  # the Code agent's tool steps [{tool, target, ok, detail}]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

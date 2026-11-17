@@ -1,9 +1,11 @@
 """The shopping research team. Each agent reasons only over facts it was given or fetched."""
 
 import json
+import logging
 import re
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
@@ -26,6 +28,7 @@ from app.followup import BudgetExhausted, current_budget, model_budget, charge_m
 if TYPE_CHECKING:
     from app.tools import Call
 
+log = logging.getLogger(__name__)
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 MODEL_LOCK = threading.Lock()
 
@@ -54,28 +57,75 @@ def invoke_chain(schema: type[BaseModel], messages):
                     schema, method="json_schema").invoke(messages)
         except (OutputParserException, BudgetExhausted):
             raise
-        except Exception:
+        except Exception as exc:
             if position == len(chain) - 1:
                 raise
+            log.warning("model %s failed (%s); trying %s", name, describe(exc), chain[position + 1])
     raise AssertionError("unreachable: the last model's failure is re-raised")
 
 
-def stream_chain(messages):
-    """Streams a plain-text reply as (model, text) pairs through the same chain. A model that fails before its first
-    token hands over to the next; once text has reached the reader the reply can't switch models, so it raises."""
+class RateLimited(Exception):
+    """Every model in the chain failed and at least one only for its rate limit, which clears after `seconds`."""
+    def __init__(self, seconds: float):
+        super().__init__(f"rate limit reached; retry in {seconds:.0f}s")
+        self.seconds = seconds
+
+
+def retry_after(exc) -> float | None:
+    """Seconds until a rate-limited (HTTP 429) call may be retried, or None for any other failure."""
+    response = getattr(exc, "response", None)
+    if getattr(exc, "status_code", None) != 429 and getattr(response, "status_code", None) != 429:
+        return None
+    try:
+        return float(response.headers.get("retry-after", 10))
+    except (AttributeError, ValueError):
+        return 10.0
+
+
+def describe(exc) -> str:
+    return f"{type(exc).__name__}: {str(exc)[:200]}"
+
+
+@dataclass(frozen=True)
+class Event:
+    """A step of a streamed reply that isn't text, sent to the reader as its own SSE event (`status`, `sources`,
+    `activity`)."""
+    name: str
+    data: dict
+
+
+def stream_chunks(messages, tools=()):
+    """Streams one model turn as (model, AIMessageChunk) pairs through the same chain, with `tools` bound when given.
+    A model that fails before its first text or tool call hands over to the next; once output has reached the reader
+    the turn can't switch models, so it raises."""
     chain = (settings.llm_model, *settings.llm_fallbacks)
+    waits = []
     for position, name in enumerate(chain):
         started = False
         try:
+            model = chat_model(name, position == len(chain) - 1)
             with measure(f"model.{name}"):
-                for chunk in chat_model(name, position == len(chain) - 1).stream(messages):
-                    if isinstance(chunk.content, str) and chunk.content:
-                        started = True
-                        yield name, chunk.content
+                for chunk in (model.bind_tools(tools) if tools else model).stream(messages):
+                    started = started or bool(chunk.content or chunk.tool_call_chunks)
+                    yield name, chunk
             return
-        except Exception:
-            if started or position == len(chain) - 1:
+        except Exception as exc:
+            if started:
                 raise
+            if (wait := retry_after(exc)) is not None:
+                waits.append(wait)
+            if position == len(chain) - 1:
+                if waits:
+                    raise RateLimited(min(waits)) from exc
+                raise
+            log.warning("model %s failed (%s); trying %s", name, describe(exc), chain[position + 1])
+
+
+def stream_chain(messages):
+    """A plain-text reply as (model, text) pairs."""
+    for name, chunk in stream_chunks(messages):
+        if isinstance(chunk.content, str) and chunk.content:
+            yield name, chunk.content
 
 
 def ask_llm(schema: type[BaseModel], system: str, human: str):

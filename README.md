@@ -1,11 +1,15 @@
 # Multi-Agent Task Orchestrator
 
-**The assistant workspace** (`/`): sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Two agents so far:
+**The assistant workspace** (`/`): sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Three agents so far:
 
 - **Chat** answers from the model's own knowledge: explanations, writing, advice.
 - **Search** answers from the web with numbered citations. It searches SearXNG (one or two queries; follow-ups are rewritten so "and its price?" searches the right thing), reads the top three pages, and cites each fact as [1], [2]… linked to its source. The sources are listed under the reply and saved with it.
 
-The router sends a message to Search when it depends on recent events or facts worth checking, and keeps a follow-up with the agent that answered before. Coding, documents and a deep mode built on the pipeline below are added step by step.
+- **Code** writes, runs and fixes code in any common language, in a workspace kept for the conversation. It works in a loop with tools (list, read, write, edit and delete files, and run a command) until the code runs, and each step shows in the reply with the command's output. The Files panel shows the workspace, downloads it as a zip, and previews web pages and React apps in the browser (Sandpack).
+
+The router sends a message to Search when it depends on recent events or facts worth checking, to Code when it asks for code to be written or run, and keeps a follow-up with the agent that answered before. Documents and a deep mode built on the pipeline below are added step by step.
+
+**The Code agent's sandbox** (`backend/app/coding.py`, `infra/sandbox/`): each command runs in a fresh Docker container with Python 3, Node 22, gcc/g++, Java and Go, and no network, so nothing can be installed or downloaded. The container has no capabilities, a read-only root, 512 MB of memory, one CPU, 128 processes, 64 MB each for `/workspace` and `/tmp`, and 60 seconds. The workspace goes in and comes out as a tar stream rather than a mounted folder, and only regular files within the size limits come back, so a command can't plant a link to a host file or fill the disk. Workspaces are folders under `data/workspaces/<chat id>/`, deleted with their chat. The preview runs in CodeSandbox's in-browser bundler, which receives the workspace's files.
 
 **The research pipeline** (`/research`, the deep mode to be):
 
@@ -65,6 +69,7 @@ playwright install chromium     # headless browser for stores that need one (~10
 cd backend && alembic upgrade head
 ollama pull qwen3.5:9b          # or set LLM_MODEL in .env and pull that model
 cd ../web && npm install && npm run build   # the assistant workspace
+cd .. && docker build -t orchestrator-sandbox infra/sandbox   # the Code agent's sandbox (~2 GB, once)
 ```
 
 **Windows (PowerShell)**
@@ -77,6 +82,8 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m playwright install chromium
 cd backend; ..\.venv\Scripts\python.exe -m alembic upgrade head
 ollama pull qwen3.5:9b
+cd ..\web; npm install; npm run build
+cd ..; docker build -t orchestrator-sandbox infra/sandbox
 ```
 
 ## Run
@@ -110,6 +117,9 @@ For the research pipeline open http://127.0.0.1:8000/research and try: "I need a
 | `GET`/`POST /api/v1/chats`, `GET`/`PATCH`/`DELETE /api/v1/chats/{id}` | The signed-in account's chats; `GET` one returns its messages |
 | `POST /api/v1/chats/{id}/messages` `{"content", "agent": "auto"}` | Sends a message; the reply streams back as Server-Sent Events: `start`, then `status` (what the agent is doing), `sources` (what it will cite) and `token`…, then `done` or `error` with the saved reply |
 | `GET /api/v1/agents` | The agents a message can be sent to |
+| `GET /api/v1/chats/{id}/files` | The chat's workspace files `[{path, size}]` |
+| `GET /api/v1/chats/{id}/files/{path}` | One file's text (`content: null` for a binary file) |
+| `GET /api/v1/chats/{id}/workspace.zip` | The workspace as a zip |
 
 A decision must carry the run's current `state_version`. A stale version, or a decision that doesn't match the pause, returns 409. Errors always look like `{"error": {"code", "message", "request_id", "details"}}`, and every response has an `X-Request-ID` header.
 
@@ -217,7 +227,7 @@ docker compose -f compose.yaml -f compose.app.yaml exec api python -m app.auth
 docker compose -f compose.yaml -f compose.app.yaml ps
 ```
 
-The overlay defaults to account mode. Set `AUTH_MODE=local` explicitly for the original single-operator workflow. Open [the application](http://127.0.0.1:8000) and [Mailpit](http://127.0.0.1:8025). Ollama runs on the host at `http://host.docker.internal:11434`; it must listen on an address reachable from containers and have `LLM_MODEL` available. Set `OLLAMA_HOST_DOCKER` to use another address. The overlay points SMTP at Mailpit; set `SMTP_HOST_DOCKER`, `SMTP_PORT` and the existing SMTP credential settings to use another server. It keeps `.env` out of the image.
+The Code agent's commands need Docker where the API runs, so in the containers it can write and edit files but not run them (it says the sandbox isn't available). Giving the API container the Docker socket would hand it control of the host, so the overlay doesn't. The overlay defaults to account mode. Set `AUTH_MODE=local` explicitly for the original single-operator workflow. Open [the application](http://127.0.0.1:8000) and [Mailpit](http://127.0.0.1:8025). Ollama runs on the host at `http://host.docker.internal:11434`; it must listen on an address reachable from containers and have `LLM_MODEL` available. Set `OLLAMA_HOST_DOCKER` to use another address. The overlay points SMTP at Mailpit; set `SMTP_HOST_DOCKER`, `SMTP_PORT` and the existing SMTP credential settings to use another server. It keeps `.env` out of the image.
 
 `GET /health` checks the database and configured model. `GET /ready` also requires a recent worker heartbeat and a working SearXNG JSON search response; it returns 503 when a dependency is unavailable. API container health uses `/ready`. Worker container health runs `python -m app.readiness --worker`, which checks the persisted heartbeat. Migrations must finish before either application service starts.
 

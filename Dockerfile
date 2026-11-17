@@ -26,6 +26,8 @@ COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./alembic.ini
 COPY frontend /app/frontend
 COPY --from=web /web/dist /app/web/dist
+# The Code agent's workspaces; compose.app.yaml mounts a volume here so they survive rebuilds.
+RUN mkdir -p /app/data/workspaces && chown -R orchestrator /app/data
 
 USER orchestrator
 EXPOSE 8000
