@@ -1,6 +1,7 @@
 // Each agent gets a colour and a letter, so a reply shows at a glance which agent wrote it.
 const AGENTS: Record<string, { color: string; letter: string }> = {
   chat: { color: "var(--agent-chat)", letter: "C" },
+  search: { color: "var(--agent-search)", letter: "S" },
 };
 
 export function AgentMark({ agent }: { agent: string }) {

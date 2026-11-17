@@ -2,9 +2,39 @@ import { ComponentProps, isValidElement, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
+import { Source } from "./api";
+
+const CITE = "cite:";
+
+/** Calls `cite` for each `[n]` outside code and puts back what it returns. gpt-oss models often write 【1】 or
+ * 【1†source】 however they're asked, so those count too. */
+function eachCitation(text: string, cite: (n: number, whole: string) => string): string {
+  return text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, i) => i % 2 ? part : part.replace(/\[(\d{1,2})\](?![(:])|【(\d{1,2})(?:†[^】]*)?】/g,
+      (whole, a, b) => cite(Number(a ?? b), whole)))
+    .join("");
+}
+
+/** Turns each `[n]` that names one of the sources into a Markdown link to it, leaving code untouched. The link's
+ * title marks it as a citation for the renderer below. */
+export function linkCitations(text: string, sources: Source[]): string {
+  if (!sources.length) return text;
+  return eachCitation(text, (n, whole) => {
+    const source = sources[n - 1];
+    return source ? `[${n}](<${source.url.replace(/[<>\s]/g, encodeURIComponent)}> "${CITE}${n}")` : whole;
+  });
+}
+
+/** The source numbers the text cites. */
+export function citedNumbers(text: string): Set<number> {
+  const cited = new Set<number>();
+  eachCitation(text, (n, whole) => (cited.add(n), whole));
+  return cited;
+}
 
 // Raw HTML in a reply is shown as text, never rendered (react-markdown's default), so model output can't inject markup.
-export default function Markdown({ text }: { text: string }) {
+export default function Markdown({ text, sources = [] }: { text: string; sources?: Source[] }) {
   return (
     <div className="markdown">
       <ReactMarkdown
@@ -12,11 +42,16 @@ export default function Markdown({ text }: { text: string }) {
         rehypePlugins={[[rehypeHighlight, { detect: false, ignoreMissing: true }]]}
         components={{
           pre: CodeBlock,
-          a: ({ node: _node, ...props }) => <a {...props} target="_blank" rel="noopener noreferrer" />,
+          a: ({ node: _node, title, ...props }) => {
+            const source = title?.startsWith(CITE) ? sources[Number(title.slice(CITE.length)) - 1] : undefined;
+            return source
+              ? <a {...props} className="cite" title={source.title} target="_blank" rel="noopener noreferrer" />
+              : <a {...props} title={title} target="_blank" rel="noopener noreferrer" />;
+          },
           table: ({ node: _node, ...props }) => <div className="table-scroll"><table {...props} /></div>,
         }}
       >
-        {text}
+        {linkCitations(text, sources)}
       </ReactMarkdown>
     </div>
   );

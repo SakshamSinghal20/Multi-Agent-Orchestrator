@@ -4,4 +4,4 @@ The agents:
 
 {agents}
 
-If more than one fits, or none clearly fits, pick `chat`.
+If the answer depends on recent events or on facts that should be checked against sources, pick `search`. A follow-up usually goes to the agent that handled the earlier turn. If none clearly fits, pick `chat`.

@@ -3,6 +3,7 @@
 export type Account = { username: string; name: string | null; mode: "accounts" | "local" };
 export type AuthConfig = { mode: "accounts" | "local"; google: boolean };
 export type AgentInfo = { id: string; label: string; description: string };
+export type Source = { title: string; url: string };
 export type ChatSummary = { id: string; title: string; created_at: string; updated_at: string };
 export type Message = {
   id: string;
@@ -11,6 +12,7 @@ export type Message = {
   agent: string | null;
   model: string | null;
   status: "complete" | "partial" | "failed";
+  sources: Source[] | null;
   created_at: string;
 };
 export type ChatDetail = ChatSummary & { messages: Message[] };
@@ -45,6 +47,8 @@ export const json = (method: string, body?: unknown): RequestInit => ({
 
 export type StreamEvent =
   | { event: "start"; data: { agent: string; user_message: Message } }
+  | { event: "status"; data: { text: string } }
+  | { event: "sources"; data: { sources: Source[] } }
   | { event: "token"; data: { text: string } }
   | { event: "done" | "error"; data: { message: Message; error: string | null } };
 

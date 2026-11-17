@@ -1,6 +1,11 @@
 # Multi-Agent Task Orchestrator
 
-**The assistant workspace** (`/`): sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Today there is one agent, chat; search, coding, documents and a deep mode built on the pipeline below are added step by step.
+**The assistant workspace** (`/`): sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Two agents so far:
+
+- **Chat** answers from the model's own knowledge: explanations, writing, advice.
+- **Search** answers from the web with numbered citations. It searches SearXNG (one or two queries; follow-ups are rewritten so "and its price?" searches the right thing), reads the top three pages, and cites each fact as [1], [2]… linked to its source. The sources are listed under the reply and saved with it.
+
+The router sends a message to Search when it depends on recent events or facts worth checking, and keeps a follow-up with the agent that answered before. Coding, documents and a deep mode built on the pipeline below are added step by step.
 
 **The research pipeline** (`/research`, the deep mode to be):
 
@@ -103,7 +108,7 @@ For the research pipeline open http://127.0.0.1:8000/research and try: "I need a
 | `POST /api/v1/auth/login` / `POST /api/v1/auth/logout` / `GET /api/v1/auth/me` | Session cookie sign-in, sign-out and the signed-in account |
 | `GET /api/v1/auth/google/start` → `/google/callback` | Google sign-in (authorization code + PKCE); `GET /api/v1/auth/config` says whether it's enabled |
 | `GET`/`POST /api/v1/chats`, `GET`/`PATCH`/`DELETE /api/v1/chats/{id}` | The signed-in account's chats; `GET` one returns its messages |
-| `POST /api/v1/chats/{id}/messages` `{"content", "agent": "auto"}` | Sends a message; the reply streams back as Server-Sent Events: `start`, `token`…, then `done` or `error` with the saved reply |
+| `POST /api/v1/chats/{id}/messages` `{"content", "agent": "auto"}` | Sends a message; the reply streams back as Server-Sent Events: `start`, then `status` (what the agent is doing), `sources` (what it will cite) and `token`…, then `done` or `error` with the saved reply |
 | `GET /api/v1/agents` | The agents a message can be sent to |
 
 A decision must carry the run's current `state_version`. A stale version, or a decision that doesn't match the pause, returns 409. Errors always look like `{"error": {"code", "message", "request_id", "details"}}`, and every response has an `X-Request-ID` header.

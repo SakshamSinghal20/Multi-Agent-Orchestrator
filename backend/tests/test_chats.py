@@ -35,6 +35,11 @@ def model(monkeypatch):
                 raise item
             yield "groq:test", item
     monkeypatch.setattr(chats, "stream_chain", stream)
+
+    def ask(schema, system, human):  # routing and query writing
+        seen.setdefault("asked", []).append(human)
+        return schema(agent=seen.get("route", "chat")) if "agent" in schema.model_fields else schema(queries=["q one"])
+    monkeypatch.setattr(chats, "ask_llm", ask)
     return seen
 
 
@@ -137,11 +142,14 @@ def test_message_validation_and_daily_limit(people, model, monkeypatch):
     assert alice.post(url, json={"content": "one"}).status_code == 200
     assert alice.post(url, json={"content": "two"}).status_code == 200
     assert alice.post(url, json={"content": "three"}).status_code == 429
+    alice.delete(f"/api/v1/chats/{chat['id']}")  # deleting the messages doesn't give the quota back
+    fresh = alice.post("/api/v1/chats").json()
+    assert alice.post(f"/api/v1/chats/{fresh['id']}/messages", json={"content": "four"}).status_code == 429
 
 
 def test_agents_list_and_router(people, monkeypatch):
-    assert people[0].get("/api/v1/agents").json() == [{"id": "chat", "label": "Chat",
-                                                     "description": chats.AGENTS["chat"].description}]
+    assert [a["id"] for a in people[0].get("/api/v1/agents").json()] == ["chat", "search"]
+    monkeypatch.setattr(chats, "AGENTS", {"chat": chats.AGENTS["chat"]})
     assert chats.route("anything", "auto") == "chat"  # one agent: no routing call
     two = {**chats.AGENTS, "code": chats.Agent("code", "Code", "Writes and runs code.", chats.chat_reply)}
     monkeypatch.setattr(chats, "AGENTS", two)
@@ -177,3 +185,92 @@ def test_stream_chain_hands_over_only_before_the_first_token(monkeypatch):
     behaviour.update({"groq:a": ["half", RuntimeError("dropped")]})
     with pytest.raises(RuntimeError, match="dropped"):
         list(agents.stream_chain([]))
+
+
+@pytest.fixture
+def web_results(monkeypatch):
+    """Two queries' results (one URL in both) and page text for each URL; a URL mapped to an Exception fails."""
+    seen = {"pages": {}, "searched": []}
+
+    def search(query, n):
+        seen["searched"].append(query)
+        if isinstance(seen.get("search"), Exception):
+            raise seen["search"]
+        return [{"title": f"{query} {i}", "url": f"https://example.com/{query[-1]}{i}" if i else "https://example.com/same",
+                 "snippet": f"snippet {query} {i}"} for i in range(n)]
+
+    def read(url):
+        page = seen["pages"].get(url, "")
+        if isinstance(page, Exception):
+            raise page
+        return page
+    monkeypatch.setattr(chats.web, "search", search)
+    monkeypatch.setattr(chats, "read_page", read)
+    return seen
+
+
+def test_search_streams_status_sources_and_saves_the_citations(people, model, web_results):
+    alice = people[0]
+    model["route"] = "search"
+    web_results["pages"] = {"https://example.com/same": "menu menu " * 50 + "the launch price is 999 dollars",
+                            "https://example.com/e1": RuntimeError("blocked")}
+    model["script"] = ["Around 999 dollars [1]."]
+    chat = alice.post("/api/v1/chats").json()
+    got = events(alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "launch price"}))
+    assert [name for name, _ in got] == ["start", "status", "status", "sources", "token", "done"]
+    assert got[0][1]["agent"] == "search" and web_results["searched"] == ["q one"]  # the model wrote the query
+    assert "Conversation so far:\n(none)\n\nNew message:\nlaunch price" in model["asked"][-1]
+    assert got[1][1]["text"] == "Searching the web for “q one”"
+    sources = got[3][1]["sources"]
+    assert len(sources) == chats.SEARCH_RESULTS and sources[0] == {"title": "q one 0", "url": "https://example.com/same"}
+    question = model["messages"][-1].content
+    assert question.startswith("Web sources:\n\n[1] q one 0\nhttps://example.com/same\nsnippet q one 0\n")
+    assert "the launch price is 999 dollars" in question and "Question: launch price" in question
+    assert "[2] q one 1\nhttps://example.com/e1\nsnippet q one 1\n\n[3]" in question  # a failed read keeps the snippet
+    saved = alice.get(f"/api/v1/chats/{chat['id']}").json()["messages"][-1]
+    assert saved["sources"] == sources and saved["agent"] == "search" and saved["status"] == "complete"
+
+
+def test_search_follow_ups_get_written_queries_and_mix_results(people, model, web_results, monkeypatch):
+    alice = people[0]
+    chat = alice.post("/api/v1/chats").json()
+    alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "Tell me about the Pixel 9"})
+    asked = []
+
+    def ask(schema, system, human):
+        asked.append(human)
+        return schema(agent="search") if "agent" in schema.model_fields else schema(queries=["price a", "price b"])
+    monkeypatch.setattr(chats, "ask_llm", ask)
+    got = dict(events(alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "and its price?"})))
+    route_call, query_call = asked
+    assert "Assistant (chat agent): Hello, world" in route_call  # the router sees which agent wrote the last reply
+    assert "User: Tell me about the Pixel 9" in query_call and "New message:\nand its price?" in query_call
+    urls = [s["url"] for s in got["sources"]["sources"]]
+    assert urls[:3] == ["https://example.com/same", "https://example.com/a1", "https://example.com/b1"]  # interleaved, no repeats
+    assert len(urls) == len(set(urls)) == chats.SEARCH_RESULTS
+
+
+def test_search_reports_an_unavailable_search_service(people, model, web_results):
+    alice = people[0]
+    web_results["search"] = RuntimeError("connection refused")
+    chat = alice.post("/api/v1/chats").json()
+    got = events(alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "news today", "agent": "search"}))
+    assert got[-1][0] == "error" and got[-1][1]["error"].startswith("Web search isn't available right now")
+    assert got[-1][1]["message"]["status"] == "failed" and got[-1][1]["message"]["sources"] is None
+
+
+def test_search_queries_fall_back_to_the_message(monkeypatch):
+    monkeypatch.setattr(chats, "ask_llm", lambda *a: (_ for _ in ()).throw(RuntimeError("down")))
+    assert chats.search_queries([HumanMessage("hi"), AIMessage("hello")], "and tomorrow?") == ["and tomorrow?"]
+
+
+def test_a_slow_page_keeps_its_snippet(monkeypatch):
+    import threading
+    release = threading.Event()
+    monkeypatch.setattr(chats, "READ_SECONDS", 0.2)
+    monkeypatch.setattr(chats, "read_page", lambda url: release.wait(5) and "late text")
+    sources = [{"title": "t", "url": "https://example.com", "text": "snippet"}]
+    with chats.ThreadPoolExecutor(2) as pool:
+        chats.read_sources(sources, ["query"], pool)
+        release.set()
+    assert sources[0]["text"] == "snippet"

@@ -1,10 +1,10 @@
 import { KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Account, AgentInfo, ApiError, ChatDetail, ChatSummary, Message, api, json, sendMessage } from "./api";
-import Markdown from "./Markdown";
+import { Account, AgentInfo, ApiError, ChatDetail, ChatSummary, Message, Source, api, json, sendMessage } from "./api";
+import Markdown, { citedNumbers } from "./Markdown";
 import Sidebar from "./Sidebar";
 import { AgentMark } from "./marks";
 
-type Live = { agent: string | null; text: string; question: string };
+type Live = { agent: string | null; text: string; question: string; status?: string; sources?: Source[] };
 
 const SUGGESTIONS = [
   "Explain how HTTPS keeps a connection private",
@@ -26,6 +26,7 @@ export default function Workspace({ me, onSignedOut }: { me: Account; onSignedOu
   const active = useRef<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const liveText = useRef("");
+  const liveSources = useRef<Source[] | null>(null);
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) onSignedOut();
@@ -70,6 +71,7 @@ export default function Workspace({ me, onSignedOut }: { me: Account; onSignedOu
     const controller = new AbortController();
     abort.current = controller;
     liveText.current = "";
+    liveSources.current = null;
     setLive({ agent: null, text: "", question: text });
     let started = false;
     try {
@@ -85,6 +87,11 @@ export default function Workspace({ me, onSignedOut }: { me: Account; onSignedOu
           started = true;
           setMessages((list) => [...list, event.data.user_message]);
           setLive((l) => l && { ...l, agent: event.data.agent, question: "" });
+        } else if (event.event === "status") {
+          setLive((l) => l && { ...l, status: event.data.text });
+        } else if (event.event === "sources") {
+          liveSources.current = event.data.sources;
+          setLive((l) => l && { ...l, sources: event.data.sources });
         } else if (event.event === "token") {
           liveText.current += event.data.text;
           setLive((l) => l && { ...l, text: liveText.current });
@@ -99,7 +106,8 @@ export default function Workspace({ me, onSignedOut }: { me: Account; onSignedOu
         // Stopped: the server saves what arrived; show the same until the chat is next loaded.
         if (started && active.current) {
           setMessages((list) => [...list, { id: `stopped-${Date.now()}`, role: "assistant", content: liveText.current,
-            agent: null, model: null, status: liveText.current ? "partial" : "failed", created_at: "" }]);
+            agent: null, model: null, status: liveText.current ? "partial" : "failed", sources: liveSources.current,
+            created_at: "" }]);
         }
       } else {
         if (!started) setDraft(text);  // nothing was saved, so the question goes back into the box
@@ -198,6 +206,7 @@ function AssistantTurn({ message, live, error }: { message?: Message; live?: Liv
   const agent = message?.agent ?? live?.agent ?? null;
   const text = message?.content ?? live?.text ?? "";
   const model = message?.model?.split(":").slice(1).join(":");
+  const sources = message?.sources ?? live?.sources ?? [];
   return (
     <article className="turn assistant">
       <div className="byline">
@@ -205,7 +214,10 @@ function AssistantTurn({ message, live, error }: { message?: Message; live?: Liv
         <span className="agent-name">{agent ? agent[0].toUpperCase() + agent.slice(1) : "Choosing an agent"}</span>
         {model && <span className="model" title={message?.model ?? ""}>{model}</span>}
       </div>
-      {text ? <Markdown text={text} /> : live && <p className="thinking"><span /><span /><span /> Thinking</p>}
+      {text
+        ? <Markdown text={text} sources={sources} />
+        : live && <p className="thinking"><span /><span /><span /> {live.status ?? "Thinking"}</p>}
+      {sources.length > 0 && <Sources sources={sources} text={text} live={!!live} />}
       {message?.status === "partial" && <p className="turn-note">{error ?? "Stopped before the reply finished."}</p>}
       {message?.status === "failed" && <p className="turn-note failed">{error ?? "This reply failed. Send the message again."}</p>}
     </article>
@@ -253,4 +265,33 @@ function Composer({ agents, agent, onAgent, draft, onDraft, busy, onSend, onStop
       <p className="composer-hint">Enter sends. Shift+Enter adds a line.</p>
     </form>
   );
+}
+
+/** The sources the reply cites, keeping their numbers. A finished reply that cites none lists them all, so what
+ * was searched stays visible. */
+function Sources({ sources, text, live }: { sources: Source[]; text: string; live: boolean }) {
+  const cited = citedNumbers(text);
+  const shown = sources.map((s, i) => ({ ...s, n: i + 1 })).filter((s) => cited.has(s.n) || (!cited.size && !live));
+  if (!shown.length) return null;
+  return (
+    <ol className="sources" aria-label="Sources">
+      {shown.map((s) => (
+        <li key={s.url}>
+          <a href={s.url} target="_blank" rel="noopener noreferrer" title={s.title}>
+            <span className="source-n">{s.n}</span>
+            <span className="source-title">{s.title}</span>
+            <span className="source-host">{host(s.url)}</span>
+          </a>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function host(url: string) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
 }

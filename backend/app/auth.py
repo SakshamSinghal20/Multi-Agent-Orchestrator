@@ -27,7 +27,7 @@ from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, delete, fun
 from sqlalchemy.dialects.postgresql import UUID, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db import Base, Chat, ChatMessage, ChatTurn, Run, SessionLocal
+from app.db import Base, ChatTurn, MessageUsage, Run, SessionLocal
 
 COOKIE_NAME = "orchestrator_session"
 PASSWORD_ITERATIONS = 600_000
@@ -184,11 +184,12 @@ def enforce_message_limit(db):
     """Daily assistant messages per account; call in the transaction that saves the message."""
     if not _account_lock(db):
         return
-    count = db.scalar(select(func.count()).select_from(ChatMessage).join(Chat).where(
-        Chat.owner == current_owner(), ChatMessage.role == "user",
-        ChatMessage.created_at >= func.date_trunc("day", func.now())))
-    if count >= limit("AUTH_DAILY_MESSAGE_LIMIT", 200):
+    used = db.scalar(select(MessageUsage.messages).where(
+        MessageUsage.owner == current_owner(), MessageUsage.day == func.current_date())) or 0
+    if used >= limit("AUTH_DAILY_MESSAGE_LIMIT", 200):
         raise HTTPException(429, "Daily message limit reached; try again tomorrow")
+    db.execute(insert(MessageUsage).values(owner=current_owner(), day=func.current_date(), messages=1)
+               .on_conflict_do_update(index_elements=["owner", "day"], set_={"messages": MessageUsage.messages + 1}))
 
 
 def _same_origin(request):
@@ -398,6 +399,8 @@ def google_account(db, sub, email, name):
     if account is None:
         account = Account(username=email, google_sub=sub, name=name, email_verified=True)
         db.add(account)
+    elif account.google_sub:
+        return None  # the address is already linked to a different Google identity (e.g. a reassigned address)
     else:
         if not account.email_verified:
             # Anyone could have registered this address without owning it. Google just proved the real owner,
@@ -428,6 +431,8 @@ def google_callback(request: Request, code: str = "", state: str = ""):
     response.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
     with SessionLocal() as db:
         account = google_account(db, claims["sub"], claims["email"].strip().lower(), (claims.get("name") or "")[:100] or None)
+        if account is None:
+            return failed
         start_session(db, account, request, response)
     return response
 

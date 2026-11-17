@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 
 from sqlalchemy import BigInteger, Boolean, ForeignKey, Identity, Integer, Text, create_engine, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -167,4 +167,13 @@ class ChatMessage(Base):
     agent: Mapped[str | None] = mapped_column(Text)  # which agent answered
     model: Mapped[str | None] = mapped_column(Text)  # which model in the chain answered
     status: Mapped[str] = mapped_column(Text)  # complete | partial (stopped or broke mid-reply) | failed
+    sources: Mapped[list | None] = mapped_column(JSONB)  # [{title, url}] the reply cites as [1], [2], ...
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class MessageUsage(Base):
+    """Messages sent per account per day, for the daily limit; kept when chats are deleted."""
+    __tablename__ = "message_usage"
+    owner: Mapped[str] = mapped_column(Text, primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    messages: Mapped[int] = mapped_column(Integer)

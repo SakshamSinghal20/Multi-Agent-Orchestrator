@@ -12,6 +12,7 @@
   --danger: #a3372c;
   --user: #dde7e1;
   --agent-chat: #0e6b5f;
+  --agent-search: #3b5c9e;
   --code-bg: #f3f6f2;
   --focus: #1f8f7f;
   --sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -34,6 +35,7 @@
     --danger: #ef8a7c;
     --user: #24302c;
     --agent-chat: #3fa595;
+    --agent-search: #7f9be0;
     --code-bg: #101614;
     --focus: #7fd8c9;
     color-scheme: dark;
@@ -198,6 +200,12 @@ button { cursor: pointer; }
 .markdown h2 { font-size: 18px; }
 .markdown h3 { font-size: 16px; }
 .markdown a { color: var(--accent); }
+.markdown a.cite {
+  display: inline-block; min-width: 1.45em; padding: 0 4px; margin: 0 1px; border-radius: 5px; vertical-align: 1px;
+  background: var(--accent-soft); color: var(--accent); font: 600 11px/1.6 var(--mono); text-align: center;
+  text-decoration: none;
+}
+.markdown a.cite:hover { background: var(--accent); color: var(--accent-ink); }
 .markdown blockquote { margin: 0 0 12px; padding-left: 14px; border-left: 3px solid var(--line); color: var(--muted); }
 .markdown hr { border: 0; border-top: 1px solid var(--line); margin: 18px 0; }
 .markdown :not(pre) > code { font: 0.88em var(--mono); background: var(--sunken); padding: 1px 5px; border-radius: 5px; }
@@ -280,3 +288,21 @@ button { cursor: pointer; }
   .chat-actions { display: flex; }
 }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
+
+/* sources under a Search reply; the numbers match the citations in the text */
+.sources {
+  list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+.sources a {
+  display: grid; grid-template-columns: auto 1fr; column-gap: 8px; padding: 8px 10px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--surface); color: var(--ink); text-decoration: none; font-size: 13px;
+  line-height: 1.35; min-width: 0;
+}
+.sources a:hover { border-color: var(--accent); }
+.source-n {
+  grid-row: span 2; align-self: start; min-width: 1.45em; padding: 0 4px; border-radius: 5px; text-align: center;
+  background: var(--accent-soft); color: var(--accent); font: 600 11px/1.6 var(--mono);
+}
+.source-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.source-host { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

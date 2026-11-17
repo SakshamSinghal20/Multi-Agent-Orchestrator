@@ -153,3 +153,18 @@ def test_google_start_is_hidden_until_configured(monkeypatch):
     monkeypatch.delenv("GOOGLE_CLIENT_ID", raising=False)
     assert TestClient(app).get("/api/v1/auth/config").json()["google"] is False
     assert browser().get("/api/v1/auth/google/start").status_code == 404
+
+
+def test_google_won_t_relink_an_address_to_a_different_google_identity(google):
+    first = browser()
+    query = start(first)
+    identity = claims(query)
+    google["token"] = id_token(**identity)
+    first.get("/api/v1/auth/google/callback", params={"code": "abc", "state": query["state"]})
+
+    other = browser()
+    query = start(other)
+    google["token"] = id_token(**claims(query, email=identity["email"], sub="another-google-user"))
+    response = other.get("/api/v1/auth/google/callback", params={"code": "abc", "state": query["state"]})
+    assert response.headers["location"] == "/?auth_error=google"
+    assert other.get("/api/v1/auth/me").status_code == 401
