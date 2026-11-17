@@ -46,9 +46,12 @@ def ask_llm(schema: type[BaseModel], system: str, human: str):
         try:
             charge_model_call()
             with measure("llm"):
-                llm = (init_chat_model(settings.llm_model, temperature=0, reasoning=False, num_ctx=8192,
-                                      client_kwargs={"timeout": model_timeout()})
-                       .with_structured_output(schema, method="json_schema"))
+                if settings.llm_model.startswith("ollama:"):
+                    llm = init_chat_model(settings.llm_model, temperature=0, reasoning=False, num_ctx=8192,
+                                          client_kwargs={"timeout": model_timeout()})
+                else:  # hosted providers: retries back off on rate limits (Groq's free tier is 8k tokens/min)
+                    llm = init_chat_model(settings.llm_model, temperature=0, timeout=model_timeout(), max_retries=6)
+                llm = llm.with_structured_output(schema, method="json_schema")
                 return llm.invoke(messages)
         finally:
             MODEL_LOCK.release()
