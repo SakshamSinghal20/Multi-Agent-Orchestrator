@@ -31,8 +31,10 @@ services:
       OLLAMA_HOST: ${OLLAMA_HOST_DOCKER:-http://host.docker.internal:11434}
       SMTP_HOST: ${SMTP_HOST_DOCKER:-mailpit}
       WORKSPACES_DIR: /app/data/workspaces
-    volumes:
-      - workspaces:/app/data/workspaces  # the Code agent's files, kept when the container is rebuilt
+      DOCUMENTS_DIR: /app/data/documents
+    volumes:  # kept when the container is rebuilt
+      - workspaces:/app/data/workspaces  # the Code agent's files
+      - documents:/app/data/documents  # the Docs agent's PDFs
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
@@ -68,3 +70,4 @@ services:
 
 volumes:
   workspaces:
+  documents:

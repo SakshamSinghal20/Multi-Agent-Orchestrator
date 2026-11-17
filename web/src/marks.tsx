@@ -3,6 +3,7 @@ const AGENTS: Record<string, { color: string; letter: string }> = {
   chat: { color: "var(--agent-chat)", letter: "C" },
   search: { color: "var(--agent-search)", letter: "S" },
   code: { color: "var(--agent-code)", letter: "</" },
+  docs: { color: "var(--agent-docs)", letter: "D" },
 };
 
 export function AgentMark({ agent }: { agent: string }) {

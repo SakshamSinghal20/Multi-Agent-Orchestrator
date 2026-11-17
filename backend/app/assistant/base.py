@@ -30,6 +30,9 @@ class Agent:
     label: str
     description: str  # what the router reads to choose it
     reply: Callable[[list[BaseMessage], str, uuid.UUID], Iterator[tuple[str, str] | Event]]
+    # What the router should know about this agent in a given chat (the Docs agent: which documents are attached).
+    # Returning None takes the agent out of the router's choices for that chat; no function means always offered.
+    context: Callable[[uuid.UUID], str | None] | None = None
 
 
 def today() -> str:

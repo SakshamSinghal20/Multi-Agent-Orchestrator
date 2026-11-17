@@ -17,6 +17,7 @@ os.environ["DATABASE_URL"] = TEST_URL.render_as_string(hide_password=False)
 os.environ["AUTH_MODE"] = "local"
 # The Code agent's workspaces go to a throwaway folder, never the dev data/ folder.
 os.environ["WORKSPACES_DIR"] = tempfile.mkdtemp(prefix="workspaces-")
+os.environ["DOCUMENTS_DIR"] = tempfile.mkdtemp(prefix="documents-")
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
@@ -79,9 +80,9 @@ def people(monkeypatch):
 
 @pytest.fixture
 def model(monkeypatch):
-    """Records what the Chat and Search agents send and replies with the scripted tokens (an Exception item raises
+    """Records what the Chat, Search and Docs agents send and replies with the scripted tokens (an Exception item raises
     there). Structured calls (routing, search queries) answer `route` (default chat) and one query."""
-    from app.assistant import chat_agent, registry, search_agent
+    from app.assistant import chat_agent, document_agent, registry, search_agent
     seen = {"script": ["Hello", ", world"]}
 
     def stream(messages):
@@ -92,6 +93,7 @@ def model(monkeypatch):
             yield "groq:test", item
     monkeypatch.setattr(chat_agent, "stream_chain", stream)
     monkeypatch.setattr(search_agent, "stream_chain", stream)
+    monkeypatch.setattr(document_agent, "stream_chain", stream)
 
     def ask(schema, system, human):
         seen.setdefault("asked", []).append(human)

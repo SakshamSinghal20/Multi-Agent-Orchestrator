@@ -1,7 +1,11 @@
 // The signed-in screen: the chat list, the open conversation, and the Code agent's files beside it. It owns the state
 // and sending a message; Transcript shows the messages and Composer takes the next one.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Account, AgentInfo, ApiError, ChatDetail, ChatSummary, FileEntry, Message, Source, Step, api, json, sendMessage } from "./api";
+import {
+  Account, AgentInfo, ApiError, ChatDetail, ChatSummary, DocumentInfo, FileEntry, Message, Source, Step, api,
+  attachDocument, json, sendMessage,
+} from "./api";
+import Attachments from "./Attachments";
 import Composer from "./Composer";
 import FilesPanel from "./FilesPanel";
 import Sidebar from "./Sidebar";
@@ -20,6 +24,8 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [documents, setDocuments] = useState<DocumentInfo[]>([]);
+  const [uploading, setUploading] = useState<string | null>(null);
   const active = useRef<string | null>(null);
   const abort = useRef<AbortController | null>(null);
   const liveText = useRef("");
@@ -34,6 +40,9 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   const refreshChats = useCallback(() => api<ChatSummary[]>("/chats").then(setChats).catch(fail), [fail]);
   const refreshFiles = useCallback((id: string) => {
     api<FileEntry[]>(`/chats/${id}/files`).then((list) => active.current === id && setFiles(list)).catch(fail);
+  }, [fail]);
+  const refreshDocuments = useCallback((id: string) => {
+    api<DocumentInfo[]>(`/chats/${id}/documents`).then((list) => active.current === id && setDocuments(list)).catch(fail);
   }, [fail]);
 
   useEffect(() => {
@@ -57,11 +66,50 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     setSidebarOpen(false);
     setFiles([]);
     setFilesOpen(false);
+    setDocuments([]);
     if (!id) return;
     refreshFiles(id);
+    refreshDocuments(id);
     try {
       const chat = await api<ChatDetail>(`/chats/${id}`);
       if (active.current === id) setMessages(chat.messages);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  /** The open chat's id, creating the chat first when this is a new one. */
+  async function ensureChat() {
+    if (active.current) return active.current;
+    const chat = await api<ChatSummary>("/chats", json("POST"));
+    active.current = chat.id;
+    setActiveId(chat.id);
+    setChats((list) => [chat, ...list]);
+    return chat.id;
+  }
+
+  async function attach(file: File) {
+    if (uploading) return;
+    setNotice("");
+    setUploading(file.name);
+    try {
+      const id = await ensureChat();
+      const added = await attachDocument(id, file);
+      // The same PDF attached again comes back as the existing document, so it isn't listed twice.
+      if (active.current === id) setDocuments((list) => list.some((d) => d.id === added.id) ? list : [...list, added]);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setUploading(null);
+    }
+  }
+
+  async function removeDocument(documentId: string) {
+    const id = active.current;
+    if (!id) return;
+    try {
+      await api(`/chats/${id}/documents/${documentId}`, { method: "DELETE" });
+      setDocuments((list) => list.filter((d) => d.id !== documentId));
     } catch (e) {
       fail(e);
     }
@@ -80,15 +128,8 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     setLive({ agent: null, text: "", question: text });
     let started = false;
     try {
-      let id = active.current;
-      if (!id) {
-        const chat = await api<ChatSummary>("/chats", json("POST"));
-        id = active.current = chat.id;
-        setActiveId(chat.id);
-        setChats((list) => [chat, ...list]);
-      }
-      const chatId = id;
-      await sendMessage(id, text, agent, (event) => {
+      const chatId = await ensureChat();
+      await sendMessage(chatId, text, agent, (event) => {
         if (event.event === "start") {
           started = true;
           setMessages((list) => [...list, event.data.user_message]);
@@ -161,6 +202,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         <Transcript messages={messages} live={live} errors={errors} onPick={send} />
         <div className="composer-wrap">
           {notice && <p className="notice" role="alert">{notice}</p>}
+          <Attachments documents={documents} uploading={uploading} onRemove={removeDocument} />
           <Composer
             agents={agents}
             agent={agent}
@@ -170,6 +212,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
             busy={!!live}
             onSend={() => send(draft)}
             onStop={() => abort.current?.abort()}
+            onAttach={attach}
           />
         </div>
       </main>

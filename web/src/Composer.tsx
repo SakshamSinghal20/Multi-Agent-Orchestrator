@@ -3,11 +3,12 @@ import { KeyboardEvent, useLayoutEffect, useRef } from "react";
 import { AgentInfo } from "./api";
 import { AgentMark } from "./marks";
 
-export default function Composer({ agents, agent, onAgent, draft, onDraft, busy, onSend, onStop }: {
+export default function Composer({ agents, agent, onAgent, draft, onDraft, busy, onSend, onStop, onAttach }: {
   agents: AgentInfo[]; agent: string; onAgent: (id: string) => void; draft: string; onDraft: (text: string) => void;
-  busy: boolean; onSend: () => void; onStop: () => void;
+  busy: boolean; onSend: () => void; onStop: () => void; onAttach: (file: File) => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -35,6 +36,12 @@ export default function Composer({ agents, agent, onAgent, draft, onDraft, busy,
         ))}
       </div>
       <div className="input-row">
+        <button type="button" className="icon-button attach" aria-label="Attach a PDF" title="Attach a PDF for the Docs agent"
+                onClick={() => picker.current?.click()}>
+          <svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><path d="M13.5 6.5l-6 6a2 2 0 002.8 2.8l6.4-6.3a3.5 3.5 0 00-5-5L5.3 10.4a5 5 0 007.1 7.1l5.1-5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
+        <input ref={picker} type="file" accept="application/pdf,.pdf" hidden
+               onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ""; if (file) onAttach(file); }} />
         <textarea ref={box} rows={1} value={draft} onChange={(e) => onDraft(e.target.value)} onKeyDown={keys}
                   placeholder="Message the team" aria-label="Message" maxLength={8000} autoFocus />
         {busy

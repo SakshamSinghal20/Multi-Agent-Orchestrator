@@ -3,7 +3,10 @@
 export type Account = { username: string; name: string | null; mode: "accounts" | "local" };
 export type AuthConfig = { mode: "accounts" | "local"; google: boolean };
 export type AgentInfo = { id: string; label: string; description: string };
-export type Source = { title: string; url: string };
+/** What a reply cites as [n]: a web page, or a page of an attached document (`detail` says which page). */
+export type Source = { title: string; url: string; detail?: string };
+/** A PDF attached to a chat for the Docs agent. */
+export type DocumentInfo = { id: string; filename: string; pages: number; size: number; created_at: string };
 /** One tool call by the Code agent. */
 export type Step = { tool: string; target: string; ok: boolean; detail: string; exit?: number };
 export type FileEntry = { path: string; size: number };
@@ -37,10 +40,18 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
     ...init,
     credentials: "same-origin",
-    headers: init.body ? { "Content-Type": "application/json", ...init.headers } : init.headers,
+    // A string body is JSON; FormData (an upload) sets its own multipart Content-Type.
+    headers: typeof init.body === "string" ? { "Content-Type": "application/json", ...init.headers } : init.headers,
   });
   if (!response.ok) throw await failure(response);
   return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+/** Attaches a PDF to a chat; it is read and indexed before this resolves. */
+export function attachDocument(chatId: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return api<DocumentInfo>(`/chats/${chatId}/documents`, { method: "POST", body: form });
 }
 
 /** A workspace file's API path, each segment encoded. */

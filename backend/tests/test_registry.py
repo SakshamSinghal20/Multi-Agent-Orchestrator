@@ -4,7 +4,7 @@ from app.assistant.base import Agent
 
 
 def test_agents_list_and_router(people, monkeypatch):
-    assert [a["id"] for a in people[0].get("/api/v1/agents").json()] == ["chat", "search", "code"]
+    assert [a["id"] for a in people[0].get("/api/v1/agents").json()] == ["chat", "search", "code", "docs"]
     monkeypatch.setattr(registry, "AGENTS", {"chat": registry.AGENTS["chat"]})
     assert registry.route("anything", "auto") == "chat"  # one agent: no routing call
     two = {**registry.AGENTS, "code": Agent("code", "Code", "Writes and runs code.", chat_agent.reply)}

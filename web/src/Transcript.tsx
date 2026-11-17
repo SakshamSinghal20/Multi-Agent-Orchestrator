@@ -86,16 +86,17 @@ function AssistantTurn({ message, live, error }: { message?: Message; live?: Liv
 function Sources({ sources, text, live }: { sources: Source[]; text: string; live: boolean }) {
   const cited = citedNumbers(text);
   const shown = sources.map((s, i) => ({ ...s, n: i + 1 }))
-    .filter((s) => /^https?:\/\//i.test(s.url) && (cited.has(s.n) || (!cited.size && !live)));
+    // A web page, or one of this app's document links; anything else (javascript:, data:) is never a link.
+    .filter((s) => /^(https?:\/\/|\/api\/v1\/)/i.test(s.url) && (cited.has(s.n) || (!cited.size && !live)));
   if (!shown.length) return null;
   return (
     <ol className="sources" aria-label="Sources">
       {shown.map((s) => (
-        <li key={s.url}>
+        <li key={`${s.n}-${s.url}`}>
           <a href={s.url} target="_blank" rel="noopener noreferrer" title={s.title}>
             <span className="source-n">{s.n}</span>
             <span className="source-title">{s.title}</span>
-            <span className="source-host">{host(s.url)}</span>
+            <span className="source-host">{s.detail ?? host(s.url)}</span>
           </a>
         </li>
       ))}

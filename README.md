@@ -1,13 +1,15 @@
 # Multi-Agent Task Orchestrator
 
-**The assistant workspace** (`/`): sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Three agents so far:
+**The assistant workspace** (`/`): sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Four agents:
 
 - **Chat** answers from the model's own knowledge: explanations, writing, advice.
 - **Search** answers from the web with numbered citations. It searches SearXNG (one or two queries; follow-ups are rewritten so "and its price?" searches the right thing), reads the top three pages, and cites each fact as [1], [2]… linked to its source. The sources are listed under the reply and saved with it.
 
 - **Code** writes, runs and fixes code in any common language, in a workspace kept for the conversation. It works in a loop with tools (list, read, write, edit and delete files, and run a command) until the code runs, and each step shows in the reply with the command's output. The Files panel shows the workspace, downloads it as a zip, and previews web pages and React apps in the browser (Sandpack).
 
-The router sends a message to Search when it depends on recent events or facts worth checking, to Code when it asks for code to be written or run, and keeps a follow-up with the agent that answered before. Documents and a deep mode built on the pipeline below are added step by step.
+- **Docs** answers questions about PDFs attached to the chat (the paperclip by the message box), citing pages: each citation opens the PDF at its page. A PDF is read once when attached: its text is split into passages of about 180 words that never cross a page, each passage is embedded by a small local model (fastembed, BAAI/bge-small-en-v1.5, downloaded once, ~67 MB) and stored in Postgres with pgvector. A question is embedded the same way and the six closest passages go to the model. Up to 10 PDFs per chat, 20 MB and 300 pages each; scanned PDFs without a text layer aren't supported.
+
+The router sends a message to Search when it depends on recent events or facts worth checking, to Code when it asks for code to be written or run, to Docs when documents are attached and the message asks about something they could cover (it sees each document's name and opening words), and keeps a follow-up with the agent that answered before. A deep mode built on the pipeline below comes next.
 
 **The Code agent's sandbox** (`backend/app/assistant/workspace.py`, `infra/sandbox/`): each command runs in a fresh Docker container with Python 3, Node 22, gcc/g++, Java and Go, and no network, so nothing can be installed or downloaded. The container has no capabilities, a read-only root, 512 MB of memory, one CPU, 128 processes, 64 MB each for `/workspace` and `/tmp`, and 60 seconds. The workspace goes in and comes out as a tar stream rather than a mounted folder, and only regular files within the size limits come back, so a command can't plant a link to a host file or fill the disk. Workspaces are folders under `data/workspaces/<chat id>/`, deleted with their chat. The preview runs in CodeSandbox's in-browser bundler, which receives the workspace's files.
 
@@ -39,10 +41,10 @@ A run takes 15–25 minutes on a local 9b model: the agents read about 30 pages 
 | Folder | Holds |
 |---|---|
 | `backend/` | The Python project: `app/`, `prompts/` (the LLM prompts), `migrations/` (Alembic), `tests/`, `alembic.ini` and `pyproject.toml`. Python commands run from here. |
-| `backend/app/assistant/` | The assistant: one file per agent (`chat_agent.py`, `search_agent.py`, `code_agent.py`), the router (`registry.py`), the code agent's sandbox (`workspace.py`) and the HTTP routes (`chats.py`, `files.py`). Its `__init__.py` describes how a message flows. |
+| `backend/app/assistant/` | The assistant: one file per agent (`chat_agent.py`, `search_agent.py`, `code_agent.py`, `document_agent.py`), the router (`registry.py`), the code agent's sandbox (`workspace.py`), the docs agent's PDF index (`documents.py`) and the HTTP routes (`chats.py`, `files.py`). Its `__init__.py` describes how a message flows. |
 | `backend/app/llm.py` | Calling the model chain (`LLM_MODEL` then `LLM_FALLBACKS`); used by the assistant and the research pipeline. |
 | `backend/app/` (the rest) | The API (`main.py`, `auth.py`), the database (`db.py`) and the research pipeline: planner (`graph.py`), agents (`agents.py`), tools (`tools.py`) and worker (`worker.py`). |
-| `web/` | The React app (Vite, TypeScript) for the assistant: `ChatScreen.tsx` (state and layout), `Transcript.tsx` (messages), `Composer.tsx` (the message box), `FilesPanel.tsx` and `Preview.tsx` (the code agent's files), `api.ts` (the backend calls). `npm run build` writes `web/dist/`, which the API serves at `/`. |
+| `web/` | The React app (Vite, TypeScript) for the assistant: `ChatScreen.tsx` (state and layout), `Transcript.tsx` (messages), `Composer.tsx` (the message box), `FilesPanel.tsx` and `Preview.tsx` (the code agent's files), `Attachments.tsx` (attached PDFs), `api.ts` (the backend calls). `npm run build` writes `web/dist/`, which the API serves at `/`. |
 | `frontend/` | `index.html`, the research pipeline's page. The API serves it at `/research`. |
 | `infra/` | Config for the compose services (`searxng/settings.yml`) and the code agent's sandbox image (`sandbox/Dockerfile`). |
 | root | `compose.yaml` (Postgres, Mailpit, SearXNG), `.env` / `.env.example`, this README. |
@@ -123,6 +125,10 @@ For the research pipeline open http://127.0.0.1:8000/research and try: "I need a
 | `GET /api/v1/chats/{id}/files` | The chat's workspace files `[{path, size}]` |
 | `GET /api/v1/chats/{id}/files/{path}` | One file's text (`content: null` for a binary file) |
 | `GET /api/v1/chats/{id}/workspace.zip` | The workspace as a zip |
+| `GET /api/v1/chats/{id}/documents` | The chat's attached PDFs `[{id, filename, pages, size}]` |
+| `POST /api/v1/chats/{id}/documents` (multipart `file`) | Attaches a PDF; it is read and indexed before this returns → 201 (413 too large, 422 not usable) |
+| `GET /api/v1/chats/{id}/documents/{doc}/file` | The PDF itself, shown in the browser (citations add `#page=N`) |
+| `DELETE /api/v1/chats/{id}/documents/{doc}` | Removes a PDF and its passages |
 
 A decision must carry the run's current `state_version`. A stale version, or a decision that doesn't match the pause, returns 409. Errors always look like `{"error": {"code", "message", "request_id", "details"}}`, and every response has an `X-Request-ID` header.
 
@@ -230,7 +236,7 @@ docker compose -f compose.yaml -f compose.app.yaml exec api python -m app.auth
 docker compose -f compose.yaml -f compose.app.yaml ps
 ```
 
-The Code agent's commands need Docker where the API runs, so in the containers it can write and edit files but not run them (it says the sandbox isn't available). Giving the API container the Docker socket would hand it control of the host, so the overlay doesn't. The overlay defaults to account mode. Set `AUTH_MODE=local` explicitly for the original single-operator workflow. Open [the application](http://127.0.0.1:8000) and [Mailpit](http://127.0.0.1:8025). Ollama runs on the host at `http://host.docker.internal:11434`; it must listen on an address reachable from containers and have `LLM_MODEL` available. Set `OLLAMA_HOST_DOCKER` to use another address. The overlay points SMTP at Mailpit; set `SMTP_HOST_DOCKER`, `SMTP_PORT` and the existing SMTP credential settings to use another server. It keeps `.env` out of the image.
+The Code agent's commands need Docker where the API runs, so in the containers it can write and edit files but not run them (it says the sandbox isn't available). Giving the API container the Docker socket would hand it control of the host, so the overlay doesn't. The Code agent's workspaces and the attached PDFs live in the `workspaces` and `documents` volumes, so they survive rebuilds; the Docs agent's embedding model is downloaded into the image when it's built. The overlay defaults to account mode. Set `AUTH_MODE=local` explicitly for the original single-operator workflow. Open [the application](http://127.0.0.1:8000) and [Mailpit](http://127.0.0.1:8025). Ollama runs on the host at `http://host.docker.internal:11434`; it must listen on an address reachable from containers and have `LLM_MODEL` available. Set `OLLAMA_HOST_DOCKER` to use another address. The overlay points SMTP at Mailpit; set `SMTP_HOST_DOCKER`, `SMTP_PORT` and the existing SMTP credential settings to use another server. It keeps `.env` out of the image.
 
 `GET /health` checks the database and configured model. `GET /ready` also requires a recent worker heartbeat and a working SearXNG JSON search response; it returns 503 when a dependency is unavailable. API container health uses `/ready`. Worker container health runs `python -m app.readiness --worker`, which checks the persisted heartbeat. Migrations must finish before either application service starts.
 

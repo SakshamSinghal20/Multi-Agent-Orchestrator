@@ -28,8 +28,11 @@ COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./alembic.ini
 COPY frontend /app/frontend
 COPY --from=web /web/dist /app/web/dist
-# The Code agent's workspaces; compose.app.yaml mounts a volume here so they survive rebuilds.
-RUN mkdir -p /app/data/workspaces && chown -R orchestrator /app/data
+# The Docs agent's embedding model, downloaded at build time so containers never fetch it.
+ENV EMBEDDING_CACHE_DIR=/app/data/models
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5', cache_dir='/app/data/models')"
+# The Code agent's workspaces and the Docs agent's PDFs; compose.app.yaml mounts volumes here so they survive rebuilds.
+RUN mkdir -p /app/data/workspaces /app/data/documents && chown -R orchestrator /app/data
 
 USER orchestrator
 EXPOSE 8000

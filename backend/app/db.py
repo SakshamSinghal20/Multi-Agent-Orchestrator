@@ -3,6 +3,7 @@ from datetime import date, datetime
 
 from sqlalchemy import BigInteger, Boolean, ForeignKey, Identity, Integer, Text, create_engine, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from pgvector.sqlalchemy import Vector
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from app.config import settings
@@ -170,6 +171,29 @@ class ChatMessage(Base):
     sources: Mapped[list | None] = mapped_column(JSONB)  # [{title, url}] the reply cites as [1], [2], ...
     activity: Mapped[list | None] = mapped_column(JSONB)  # the Code agent's tool steps [{tool, target, ok, detail}]
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Document(Base):
+    """A PDF attached to a chat. The file itself is kept on disk (DOCUMENTS_DIR); its text is in document_chunks."""
+    __tablename__ = "documents"
+    __mapper_args__ = {"eager_defaults": True}
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
+    filename: Mapped[str] = mapped_column(Text)
+    pages: Mapped[int] = mapped_column(Integer)
+    size: Mapped[int] = mapped_column(Integer)  # bytes
+    sha256: Mapped[str] = mapped_column(Text)  # the file's fingerprint; unique per chat
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class DocumentChunk(Base):
+    """One passage of a document, from a single page, with its embedding for search by meaning."""
+    __tablename__ = "document_chunks"
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    document_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("documents.id", ondelete="CASCADE"))
+    page: Mapped[int] = mapped_column(Integer)  # from 1
+    content: Mapped[str] = mapped_column(Text)
+    embedding = mapped_column(Vector(384))
 
 
 class MessageUsage(Base):

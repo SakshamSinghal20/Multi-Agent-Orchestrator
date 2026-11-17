@@ -14,6 +14,7 @@
   --agent-chat: #0e6b5f;
   --agent-search: #3b5c9e;
   --agent-code: #8a5a12;
+  --agent-docs: #7a3e6b;
   --code-bg: #f3f6f2;
   --focus: #1f8f7f;
   --sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -38,6 +39,7 @@
     --agent-chat: #3fa595;
     --agent-search: #7f9be0;
     --agent-code: #d9a54a;
+    --agent-docs: #d08bc0;
     --code-bg: #101614;
     --focus: #7fd8c9;
     color-scheme: dark;
@@ -381,3 +383,16 @@ button { cursor: pointer; }
   .chat-screen.files-open { grid-template-columns: minmax(0, 1fr); }
   .files-button { padding: 5px 8px; }
 }
+
+/* --- the Docs agent: the attach button and the attached PDFs above the message box --- */
+.input-row .attach { align-self: flex-end; margin-bottom: 4px; color: var(--muted); }
+.input-row .attach:hover { color: var(--accent); }
+.attachments { list-style: none; max-width: 46rem; margin: 0 auto 8px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.attachments li {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 4px 4px 4px 10px;
+  border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 13px; color: var(--ink);
+}
+.attachments li.uploading { padding-right: 10px; color: var(--muted); border-style: dashed; }
+.attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
+.attachment-pages { color: var(--faint); font-size: 12px; white-space: nowrap; }
+.attachments .icon-button { width: 22px; height: 22px; border-radius: 50%; }
