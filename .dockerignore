@@ -13,3 +13,5 @@ backend/tests
 docs
 .gstack
 .impeccable
+web/node_modules
+web/dist

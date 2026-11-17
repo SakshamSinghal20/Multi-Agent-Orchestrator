@@ -144,3 +144,27 @@ class ChatTurn(Base):
     plan_version: Mapped[int] = mapped_column(Integer)
     revision_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("requirement_revisions.id"))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class Chat(Base):
+    """An assistant conversation. Separate from ChatTurn, which is a follow-up question about one research run."""
+    __tablename__ = "chats"
+    __mapper_args__ = {"eager_defaults": True}
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    owner: Mapped[str] = mapped_column(Text)
+    title: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(server_default=func.now())
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+    __mapper_args__ = {"eager_defaults": True}
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
+    role: Mapped[str] = mapped_column(Text)  # user | assistant
+    content: Mapped[str] = mapped_column(Text)
+    agent: Mapped[str | None] = mapped_column(Text)  # which agent answered
+    model: Mapped[str | None] = mapped_column(Text)  # which model in the chain answered
+    status: Mapped[str] = mapped_column(Text)  # complete | partial (stopped or broke mid-reply) | failed
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())

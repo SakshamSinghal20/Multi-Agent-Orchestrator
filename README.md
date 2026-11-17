@@ -1,5 +1,9 @@
 # Multi-Agent Task Orchestrator
 
+**The assistant workspace** (`/`): sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Today there is one agent, chat; search, coding, documents and a deep mode built on the pipeline below are added step by step.
+
+**The research pipeline** (`/research`, the deep mode to be):
+
 The pipeline every run goes through, independent of use case:
 
 goal (browser) → API → Postgres → worker → LLM plan → **operator confirms the plan** → worker runs the steps with their tools, pausing **for operator approval** before any tool that needs it → COMPLETED.
@@ -26,7 +30,8 @@ A run takes 15–25 minutes on a local 9b model: the agents read about 30 pages 
 | Folder | Holds |
 |---|---|
 | `backend/` | The Python project: `app/` (API, worker, agents, tools), `prompts/` (the LLM prompts), `migrations/` (Alembic), `tests/`, `alembic.ini` and `pyproject.toml`. Python commands run from here. |
-| `frontend/` | `index.html`, the whole page. The API serves it at `/`. |
+| `web/` | The React app (Vite, TypeScript): the assistant workspace. `npm run build` writes `web/dist/`, which the API serves at `/`. |
+| `frontend/` | `index.html`, the research pipeline's page. The API serves it at `/research`. |
 | `infra/` | Config for the compose services (`searxng/settings.yml`). |
 | root | `compose.yaml` (Postgres, Mailpit, SearXNG), `.env` / `.env.example`, this README. |
 
@@ -42,7 +47,7 @@ A run takes 15–25 minutes on a local 9b model: the agents read about 30 pages 
 
 ## Setup
 
-Needs Python 3.12+, [Ollama](https://ollama.com), and Postgres 16+ on `127.0.0.1:5433`. The easiest way to get that Postgres is Docker: `docker compose up -d postgres`. A locally installed Postgres works too; point `DATABASE_URL` at it.
+Needs Python 3.12+, Node 20+, an LLM (a free [Groq](https://console.groq.com) key, or [Ollama](https://ollama.com) locally), and Postgres 16+ on `127.0.0.1:5433`. The easiest way to get that Postgres is Docker: `docker compose up -d postgres`. A locally installed Postgres works too; point `DATABASE_URL` at it.
 
 **macOS / Linux**
 
@@ -54,6 +59,7 @@ source .venv/bin/activate
 playwright install chromium     # headless browser for stores that need one (~100 MB)
 cd backend && alembic upgrade head
 ollama pull qwen3.5:9b          # or set LLM_MODEL in .env and pull that model
+cd ../web && npm install && npm run build   # the assistant workspace
 ```
 
 **Windows (PowerShell)**
@@ -78,7 +84,9 @@ uvicorn app.main:app --reload        # API + page on http://127.0.0.1:8000
 python -m app.worker                 # plans runs and runs their steps
 ```
 
-Open http://127.0.0.1:8000 and try: "I need a laptop for programming + gaming under ₹1 lakh." After a couple of minutes the page shows what the requirement agent understood, the criteria it fetched (each with its source), and the plan (research → price, specs, review → critic → decision → email), with Confirm / Reject. After you confirm, the agents run (15–25 minutes) and the page shows the recommendation and asks you to approve the email. Approve, then open Mailpit at http://127.0.0.1:8025 to read it. To send real email instead, set the `SMTP_*` and `NOTIFY_EMAIL` values in `.env` (see `.env.example`). `/health` returns 503 until both Postgres and the Ollama model are available.
+Open http://127.0.0.1:8000, create an account and start chatting. To work on the web app, run `npm run dev` in `web/` as well and open http://localhost:5173: it reloads on every change and passes `/api` to the API. Google sign-in appears once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set (see `.env.example`).
+
+For the research pipeline open http://127.0.0.1:8000/research and try: "I need a laptop for programming + gaming under ₹1 lakh." After a couple of minutes the page shows what the requirement agent understood, the criteria it fetched (each with its source), and the plan (research → price, specs, review → critic → decision → email), with Confirm / Reject. After you confirm, the agents run (15–25 minutes) and the page shows the recommendation and asks you to approve the email. Approve, then open Mailpit at http://127.0.0.1:8025 to read it. To send real email instead, set the `SMTP_*` and `NOTIFY_EMAIL` values in `.env` (see `.env.example`). `/health` returns 503 until both Postgres and the Ollama model are available.
 
 ## API
 
@@ -91,6 +99,12 @@ Open http://127.0.0.1:8000 and try: "I need a laptop for programming + gaming un
 | `GET /api/v1/runs/{id}/plan` | The current plan version with its steps, statuses and results |
 | `POST /api/v1/runs/{id}/decision` `{"decision", "expected_version"}` | `confirm`/`reject` at PLAN_READY, `approve`/`reject` at AWAITING_APPROVAL |
 | `GET /health` | Checks the database and the Ollama model |
+| `POST /api/v1/auth/signup` `{"email", "password", "name"?}` | Creates an account (password: 12+ characters) and signs it in → 201 |
+| `POST /api/v1/auth/login` / `POST /api/v1/auth/logout` / `GET /api/v1/auth/me` | Session cookie sign-in, sign-out and the signed-in account |
+| `GET /api/v1/auth/google/start` → `/google/callback` | Google sign-in (authorization code + PKCE); `GET /api/v1/auth/config` says whether it's enabled |
+| `GET`/`POST /api/v1/chats`, `GET`/`PATCH`/`DELETE /api/v1/chats/{id}` | The signed-in account's chats; `GET` one returns its messages |
+| `POST /api/v1/chats/{id}/messages` `{"content", "agent": "auto"}` | Sends a message; the reply streams back as Server-Sent Events: `start`, `token`…, then `done` or `error` with the saved reply |
+| `GET /api/v1/agents` | The agents a message can be sent to |
 
 A decision must carry the run's current `state_version`. A stale version, or a decision that doesn't match the pause, returns 409. Errors always look like `{"error": {"code", "message", "request_id", "details"}}`, and every response has an `X-Request-ID` header.
 
@@ -115,6 +129,7 @@ Needs Postgres running. Tests drop and rebuild their own `orchestrator_test` dat
 
 ```bash
 cd backend && pytest
+cd web && npm test
 ```
 
 ## Evidence and evaluations (Part 1)

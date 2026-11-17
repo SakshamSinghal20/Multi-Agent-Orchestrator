@@ -60,6 +60,24 @@ def invoke_chain(schema: type[BaseModel], messages):
     raise AssertionError("unreachable: the last model's failure is re-raised")
 
 
+def stream_chain(messages):
+    """Streams a plain-text reply as (model, text) pairs through the same chain. A model that fails before its first
+    token hands over to the next; once text has reached the reader the reply can't switch models, so it raises."""
+    chain = (settings.llm_model, *settings.llm_fallbacks)
+    for position, name in enumerate(chain):
+        started = False
+        try:
+            with measure(f"model.{name}"):
+                for chunk in chat_model(name, position == len(chain) - 1).stream(messages):
+                    if isinstance(chunk.content, str) and chunk.content:
+                        started = True
+                        yield name, chunk.content
+            return
+        except Exception:
+            if started or position == len(chain) - 1:
+                raise
+
+
 def ask_llm(schema: type[BaseModel], system: str, human: str):
     """One structured LLM call. reasoning=False turns thinking off and num_ctx/client_kwargs bound memory and time
     (ChatOllama options). With thinking off, Ollama doesn't enforce the json_schema format, so the schema is also in

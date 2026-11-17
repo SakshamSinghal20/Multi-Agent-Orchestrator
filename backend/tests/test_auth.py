@@ -48,7 +48,7 @@ def test_login_persists_only_hashes_and_cookie_is_private(accounts, db):
     assert account.password_hash != "correct horse battery staple"
     assert verify_password("correct horse battery staple", account.password_hash)
     assert not verify_password("wrong password", account.password_hash)
-    assert client.get("/api/v1/auth/me").json() == {"username": account.username, "mode": "accounts"}
+    assert client.get("/api/v1/auth/me").json() == {"username": account.username, "name": None, "mode": "accounts"}
 
 
 def test_logout_revokes_stolen_cookie_and_expired_or_forged_cookies_fail(accounts, db):
@@ -173,14 +173,14 @@ def test_login_failures_are_generic_and_rate_limited(accounts, monkeypatch):
     for username in (accounts[0][0].username, "missing-user"):
         result = client.post("/api/v1/auth/login", json={"username": username, "password": "wrong"})
         assert result.status_code == 401
-        assert result.json()["error"]["message"] == "Invalid username or password"
+        assert result.json()["error"]["message"] == "Invalid email or password"
     assert client.post("/api/v1/auth/login", json={"username": "third", "password": "wrong"}).status_code == 429
 
 
 def test_local_mode_preserves_single_operator_access(monkeypatch):
     monkeypatch.setenv("AUTH_MODE", "local")
     client = TestClient(app)
-    assert client.get("/api/v1/auth/me").json() == {"username": "local", "mode": "local"}
+    assert client.get("/api/v1/auth/me").json() == {"username": "local", "name": None, "mode": "local"}
     assert client.get("/api/v1/preferences").status_code == 200
 
 

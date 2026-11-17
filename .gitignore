@@ -11,3 +11,5 @@ __pycache__/
 frontend/node_modules/
 /backend/eval-results/
 /eval-results/
+web/node_modules/
+web/dist/

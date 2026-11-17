@@ -1,0 +1,256 @@
+import { KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Account, AgentInfo, ApiError, ChatDetail, ChatSummary, Message, api, json, sendMessage } from "./api";
+import Markdown from "./Markdown";
+import Sidebar from "./Sidebar";
+import { AgentMark } from "./marks";
+
+type Live = { agent: string | null; text: string; question: string };
+
+const SUGGESTIONS = [
+  "Explain how HTTPS keeps a connection private",
+  "Draft a short email asking to move a meeting to Friday",
+  "Compare SQL and NoSQL databases for a small web app",
+];
+
+export default function Workspace({ me, onSignedOut }: { me: Account; onSignedOut: () => void }) {
+  const [chats, setChats] = useState<ChatSummary[]>([]);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [agent, setAgent] = useState("auto");
+  const [draft, setDraft] = useState("");
+  const [live, setLive] = useState<Live | null>(null);
+  const [notice, setNotice] = useState("");
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const active = useRef<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const liveText = useRef("");
+
+  const fail = useCallback((e: unknown) => {
+    if (e instanceof ApiError && e.status === 401) onSignedOut();
+    else setNotice(e instanceof Error ? e.message : "Something went wrong. Try again.");
+  }, [onSignedOut]);
+
+  const refreshChats = useCallback(() => api<ChatSummary[]>("/chats").then(setChats).catch(fail), [fail]);
+
+  useEffect(() => {
+    refreshChats();
+    api<AgentInfo[]>("/agents").then(setAgents).catch(fail);
+  }, [refreshChats, fail]);
+
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    const close = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setSidebarOpen(false);
+    addEventListener("keydown", close);
+    return () => removeEventListener("keydown", close);
+  }, [sidebarOpen]);
+
+  async function openChat(id: string | null) {
+    abort.current?.abort();
+    active.current = id;
+    setActiveId(id);
+    setMessages([]);
+    setNotice("");
+    setSidebarOpen(false);
+    if (!id) return;
+    try {
+      const chat = await api<ChatDetail>(`/chats/${id}`);
+      if (active.current === id) setMessages(chat.messages);
+    } catch (e) {
+      fail(e);
+    }
+  }
+
+  async function send(text: string) {
+    text = text.trim();
+    if (!text || live) return;
+    setNotice("");
+    setDraft("");
+    const controller = new AbortController();
+    abort.current = controller;
+    liveText.current = "";
+    setLive({ agent: null, text: "", question: text });
+    let started = false;
+    try {
+      let id = active.current;
+      if (!id) {
+        const chat = await api<ChatSummary>("/chats", json("POST"));
+        id = active.current = chat.id;
+        setActiveId(chat.id);
+        setChats((list) => [chat, ...list]);
+      }
+      await sendMessage(id, text, agent, (event) => {
+        if (event.event === "start") {
+          started = true;
+          setMessages((list) => [...list, event.data.user_message]);
+          setLive((l) => l && { ...l, agent: event.data.agent, question: "" });
+        } else if (event.event === "token") {
+          liveText.current += event.data.text;
+          setLive((l) => l && { ...l, text: liveText.current });
+        } else {
+          const { message, error } = event.data;
+          setMessages((list) => [...list, message]);
+          if (error) setErrors((all) => ({ ...all, [message.id]: error }));
+        }
+      }, controller.signal);
+    } catch (e) {
+      if (controller.signal.aborted) {
+        // Stopped: the server saves what arrived; show the same until the chat is next loaded.
+        if (started && active.current) {
+          setMessages((list) => [...list, { id: `stopped-${Date.now()}`, role: "assistant", content: liveText.current,
+            agent: null, model: null, status: liveText.current ? "partial" : "failed", created_at: "" }]);
+        }
+      } else {
+        if (!started) setDraft(text);  // nothing was saved, so the question goes back into the box
+        fail(e);
+      }
+    } finally {
+      setLive(null);
+      abort.current = null;
+      refreshChats();
+    }
+  }
+
+  const title = chats.find((c) => c.id === activeId)?.title ?? "New chat";
+  return (
+    <div className={`workspace${sidebarOpen ? " sidebar-open" : ""}`}>
+      <Sidebar
+        me={me}
+        chats={chats}
+        activeId={activeId}
+        onOpen={openChat}
+        onChanged={refreshChats}
+        onDeleted={(id) => { if (id === activeId) openChat(null); refreshChats(); }}
+        onError={fail}
+        onSignedOut={onSignedOut}
+      />
+      <button className="scrim" aria-label="Close the chat list" onClick={() => setSidebarOpen(false)} tabIndex={-1} />
+      <main className="chat">
+        <header className="chat-head">
+          <button className="icon-button menu-button" aria-label="Show chats" onClick={() => setSidebarOpen(true)}>
+            <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+          </button>
+          <h1>{title}</h1>
+        </header>
+        <Transcript messages={messages} live={live} errors={errors} onPick={send} />
+        <div className="composer-wrap">
+          {notice && <p className="notice" role="alert">{notice}</p>}
+          <Composer
+            agents={agents}
+            agent={agent}
+            onAgent={setAgent}
+            draft={draft}
+            onDraft={setDraft}
+            busy={!!live}
+            onSend={() => send(draft)}
+            onStop={() => abort.current?.abort()}
+          />
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function Transcript({ messages, live, errors, onPick }: {
+  messages: Message[]; live: Live | null; errors: Record<string, string>; onPick: (text: string) => void;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [messages, live?.text, live?.question]);
+
+  if (!messages.length && !live) {
+    return (
+      <div className="transcript empty">
+        <div className="column">
+          <h2>What should we work on?</h2>
+          <p>Ask a question, or start from one of these.</p>
+          <div className="suggestions">
+            {SUGGESTIONS.map((s) => <button key={s} onClick={() => onPick(s)}>{s}</button>)}
+          </div>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="transcript" ref={scroller} aria-live="polite" aria-busy={!!live}
+         onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
+      <div className="column">
+        {messages.map((m) => m.role === "user"
+          ? <UserTurn key={m.id} text={m.content} />
+          : <AssistantTurn key={m.id} message={m} error={errors[m.id]} />)}
+        {live?.question && <UserTurn text={live.question} />}
+        {live && <AssistantTurn live={live} />}
+      </div>
+    </div>
+  );
+}
+
+function UserTurn({ text }: { text: string }) {
+  return <div className="turn user"><p>{text}</p></div>;
+}
+
+function AssistantTurn({ message, live, error }: { message?: Message; live?: Live; error?: string }) {
+  const agent = message?.agent ?? live?.agent ?? null;
+  const text = message?.content ?? live?.text ?? "";
+  const model = message?.model?.split(":").slice(1).join(":");
+  return (
+    <article className="turn assistant">
+      <div className="byline">
+        {agent ? <AgentMark agent={agent} /> : <span className="agent-mark pending" aria-hidden="true" />}
+        <span className="agent-name">{agent ? agent[0].toUpperCase() + agent.slice(1) : "Choosing an agent"}</span>
+        {model && <span className="model" title={message?.model ?? ""}>{model}</span>}
+      </div>
+      {text ? <Markdown text={text} /> : live && <p className="thinking"><span /><span /><span /> Thinking</p>}
+      {message?.status === "partial" && <p className="turn-note">{error ?? "Stopped before the reply finished."}</p>}
+      {message?.status === "failed" && <p className="turn-note failed">{error ?? "This reply failed. Send the message again."}</p>}
+    </article>
+  );
+}
+
+function Composer({ agents, agent, onAgent, draft, onDraft, busy, onSend, onStop }: {
+  agents: AgentInfo[]; agent: string; onAgent: (id: string) => void; draft: string; onDraft: (text: string) => void;
+  busy: boolean; onSend: () => void; onStop: () => void;
+}) {
+  const box = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
+  }, [draft]);
+
+  function keys(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      if (!busy) onSend();
+    }
+  }
+
+  const choices = [{ id: "auto", label: "Auto", description: "Let the router pick the agent for each message." }, ...agents];
+  return (
+    <form className="composer" onSubmit={(e) => { e.preventDefault(); onSend(); }}>
+      <div className="agent-picker" role="radiogroup" aria-label="Agent">
+        {choices.map((a) => (
+          <button key={a.id} type="button" role="radio" aria-checked={agent === a.id} title={a.description}
+                  onClick={() => onAgent(a.id)}>
+            {a.id !== "auto" && <AgentMark agent={a.id} />}
+            {a.label}
+          </button>
+        ))}
+      </div>
+      <div className="input-row">
+        <textarea ref={box} rows={1} value={draft} onChange={(e) => onDraft(e.target.value)} onKeyDown={keys}
+                  placeholder="Message the team" aria-label="Message" maxLength={8000} autoFocus />
+        {busy
+          ? <button type="button" className="send stop" onClick={onStop}>Stop</button>
+          : <button className="send" disabled={!draft.trim()}>Send</button>}
+      </div>
+      <p className="composer-hint">Enter sends. Shift+Enter adds a line.</p>
+    </form>
+  );
+}

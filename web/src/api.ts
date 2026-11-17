@@ -1,0 +1,91 @@
+// The backend API. Same origin in production (FastAPI serves the build) and in dev (Vite proxies /api).
+
+export type Account = { username: string; name: string | null; mode: "accounts" | "local" };
+export type AuthConfig = { mode: "accounts" | "local"; google: boolean };
+export type AgentInfo = { id: string; label: string; description: string };
+export type ChatSummary = { id: string; title: string; created_at: string; updated_at: string };
+export type Message = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  agent: string | null;
+  model: string | null;
+  status: "complete" | "partial" | "failed";
+  created_at: string;
+};
+export type ChatDetail = ChatSummary & { messages: Message[] };
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+async function failure(response: Response) {
+  const body = await response.json().catch(() => null);
+  return new ApiError(response.status, body?.error?.message ?? `Request failed (${response.status})`);
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`/api/v1${path}`, {
+    ...init,
+    credentials: "same-origin",
+    headers: init.body ? { "Content-Type": "application/json", ...init.headers } : init.headers,
+  });
+  if (!response.ok) throw await failure(response);
+  return (response.status === 204 ? undefined : await response.json()) as T;
+}
+
+export const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+// --- streamed replies: Server-Sent Events over the POST that sends the message ---
+
+export type StreamEvent =
+  | { event: "start"; data: { agent: string; user_message: Message } }
+  | { event: "token"; data: { text: string } }
+  | { event: "done" | "error"; data: { message: Message; error: string | null } };
+
+/** Splits complete `event:`/`data:` blocks off the buffer; returns them and the unfinished remainder. */
+export function parseEvents(buffer: string): { events: StreamEvent[]; rest: string } {
+  const blocks = buffer.replace(/\r\n/g, "\n").split("\n\n");
+  const rest = blocks.pop() ?? "";
+  const events = blocks.flatMap((block) => {
+    let event = "message";
+    const data: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).trimStart());
+    }
+    return data.length ? [{ event, data: JSON.parse(data.join("\n")) } as StreamEvent] : [];
+  });
+  return { events, rest };
+}
+
+export async function sendMessage(
+  chatId: string,
+  content: string,
+  agent: string,
+  onEvent: (event: StreamEvent) => void,
+  signal: AbortSignal,
+) {
+  const response = await fetch(`/api/v1/chats/${chatId}/messages`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content, agent }),
+    signal,
+  });
+  if (!response.ok || !response.body) throw await failure(response);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    const parsed = parseEvents(buffer + value);
+    buffer = parsed.rest;
+    parsed.events.forEach(onEvent);
+  }
+}

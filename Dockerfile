@@ -1,3 +1,12 @@
+# The React app is built in its own stage; only its static output reaches the runtime image.
+FROM node:22-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/index.html web/tsconfig.json web/vite.config.ts ./
+COPY web/src ./src
+RUN npm run build
+
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
@@ -16,6 +25,7 @@ COPY backend/prompts ./prompts
 COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./alembic.ini
 COPY frontend /app/frontend
+COPY --from=web /web/dist /app/web/dist
 
 USER orchestrator
 EXPOSE 8000

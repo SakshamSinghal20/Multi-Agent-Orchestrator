@@ -5,7 +5,8 @@ import ollama
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
@@ -21,8 +22,11 @@ from app.revisions import router as revisions_router
 from app.conversation import router as conversation_router
 from app.run_controls import router as controls_router
 from app.auth import AuthMiddleware, router as auth_router
+from app.chats import router as chats_router
 
-WEB_DIR = Path(__file__).resolve().parents[2] / "frontend"
+ROOT = Path(__file__).resolve().parents[2]
+WEB_DIR = ROOT / "frontend"  # the research page (deep mode), served at /research
+APP_DIR = ROOT / "web" / "dist"  # the React app, built by `npm run build` in web/
 
 app = FastAPI(title="Multi-Agent Task Orchestrator", version="0.1.0")
 app.add_middleware(AuthMiddleware)
@@ -31,6 +35,8 @@ app.include_router(preferences_router)
 app.include_router(revisions_router)
 app.include_router(conversation_router)
 app.include_router(controls_router)
+app.include_router(chats_router)
+app.mount("/assets", StaticFiles(directory=APP_DIR / "assets", check_dir=False), name="assets")
 
 
 def get_db():
@@ -79,6 +85,15 @@ async def validation_error(request: Request, exc: RequestValidationError):
 
 @app.get("/", include_in_schema=False)
 def index():
+    page = APP_DIR / "index.html"
+    if not page.exists():
+        return HTMLResponse("<p>The web app isn't built. Run <code>npm install && npm run build</code> in "
+                            "<code>web/</code>, or use its dev server (<code>npm run dev</code>).</p>", 503)
+    return FileResponse(page, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/research", include_in_schema=False)
+def research():
     return FileResponse(WEB_DIR / "index.html")
 
 

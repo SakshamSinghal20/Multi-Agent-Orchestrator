@@ -10,6 +10,8 @@ TEST_URL = make_url(os.environ.get(
 ))
 assert TEST_URL.database and TEST_URL.database.endswith("_test"), "Refusing to drop a database whose name does not end in _test"
 os.environ["DATABASE_URL"] = TEST_URL.render_as_string(hide_password=False)
+# Tests start in local mode whatever .env says (load_dotenv doesn't override); account tests switch it themselves.
+os.environ["AUTH_MODE"] = "local"
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402

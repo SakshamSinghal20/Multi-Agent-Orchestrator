@@ -4,26 +4,30 @@ Bootstrap an account with ``python -m app.auth``. Credentials are prompted and
 are never accepted as command-line arguments. Sessions contain opaque random
 tokens; only their SHA-256 digest is persisted.
 """
+import base64
 import getpass
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
+import time
 import uuid
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
+import httpx
 from anyio import to_thread
 from fastapi import APIRouter, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import DateTime, ForeignKey, Integer, Text, delete, func, select
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, Text, delete, func, select
 from sqlalchemy.dialects.postgresql import UUID, insert
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.db import Base, ChatTurn, Run, SessionLocal
+from app.db import Base, Chat, ChatMessage, ChatTurn, Run, SessionLocal
 
 COOKIE_NAME = "orchestrator_session"
 PASSWORD_ITERATIONS = 600_000
@@ -35,8 +39,11 @@ router = APIRouter(prefix="/api/v1/auth")
 class Account(Base):
     __tablename__ = "accounts"
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    username: Mapped[str] = mapped_column(Text, unique=True)
-    password_hash: Mapped[str] = mapped_column(Text)
+    username: Mapped[str] = mapped_column(Text, unique=True)  # the sign-in name: an email for self-service accounts
+    password_hash: Mapped[str | None] = mapped_column(Text)  # None for Google-only accounts
+    google_sub: Mapped[str | None] = mapped_column(Text, unique=True)
+    name: Mapped[str | None] = mapped_column(Text)
+    email_verified: Mapped[bool] = mapped_column(Boolean, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -109,6 +116,25 @@ def create_account(username, password):
         return account
 
 
+EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s.]+(\.[^@\s.]+)+")
+
+
+def register(email, password, name=None):
+    """Self-service sign-up. The email becomes the sign-in name; it stays unverified until Google proves it."""
+    email = email.strip().lower()
+    if len(email) > 254 or not EMAIL.fullmatch(email):
+        raise ValueError("Enter a valid email address")
+    if not 12 <= len(password) <= 1024:
+        raise ValueError("Password must contain 12–1024 characters")
+    with SessionLocal() as db:
+        if db.scalar(select(Account.id).where(Account.username == email)):
+            raise ValueError("An account with this email already exists; sign in instead")
+        account = Account(username=email, password_hash=password_hash(password), name=(name or "").strip()[:100] or None)
+        db.add(account)
+        db.commit()
+        return account
+
+
 def token_digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -154,6 +180,17 @@ def enforce_chat_limit(db, run_id):
         raise HTTPException(429, "Follow-up limit reached")
 
 
+def enforce_message_limit(db):
+    """Daily assistant messages per account; call in the transaction that saves the message."""
+    if not _account_lock(db):
+        return
+    count = db.scalar(select(func.count()).select_from(ChatMessage).join(Chat).where(
+        Chat.owner == current_owner(), ChatMessage.role == "user",
+        ChatMessage.created_at >= func.date_trunc("day", func.now())))
+    if count >= limit("AUTH_DAILY_MESSAGE_LIMIT", 200):
+        raise HTTPException(429, "Daily message limit reached; try again tomorrow")
+
+
 def _same_origin(request):
     origin = request.headers.get("origin")
     if not origin or request.headers.get("sec-fetch-site") in {"cross-site", "same-site"}:
@@ -178,7 +215,8 @@ class AuthMiddleware:
         identity = ("local", "local") if mode == "local" else await to_thread.run_sync(
             session_identity, request.cookies.get(COOKIE_NAME))
         path = scope["path"].rstrip("/")
-        public = path in {"/api/v1/auth/login", "/api/v1/auth/me"}
+        public = path in {"/api/v1/auth/login", "/api/v1/auth/me", "/api/v1/auth/signup", "/api/v1/auth/config",
+                          "/api/v1/auth/google/start", "/api/v1/auth/google/callback"}
         status, message = None, None
         if mode == "accounts" and not identity and not public:
             status, message = 401, "Sign in required"
@@ -199,8 +237,15 @@ class AuthMiddleware:
 
 class LoginIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    username: str = Field(min_length=1, max_length=64)
+    username: str = Field(min_length=1, max_length=254)  # a username or a sign-up email
     password: str = Field(min_length=1, max_length=1024)
+
+
+class SignupIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=1024)
+    name: str | None = Field(default=None, max_length=100)
 
 
 def reserve_login_attempt(request):
@@ -218,13 +263,44 @@ def reserve_login_attempt(request):
         db.commit()
 
 
+def secure_cookies():
+    return os.environ.get("AUTH_COOKIE_SECURE", "false").lower() in {"true", "1", "yes"}
+
+
+def start_session(db, account, request, response):
+    """Replaces the browser's previous session, if any, with a fresh one, and commits."""
+    token = secrets.token_urlsafe(32)
+    seconds = limit("AUTH_SESSION_HOURS", 24) * 3600
+    db.execute(delete(AccountSession).where(AccountSession.expires_at <= func.now()))
+    old = request.cookies.get(COOKIE_NAME)
+    if old:
+        db.execute(delete(AccountSession).where(AccountSession.token_hash == token_digest(old)))
+    db.add(AccountSession(token_hash=token_digest(token), account_id=account.id,
+        expires_at=datetime.now(timezone.utc) + timedelta(seconds=seconds)))
+    db.commit()
+    response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="strict", max_age=seconds,
+                        secure=secure_cookies(), path="/")
+    response.headers["Cache-Control"] = "no-store"
+
+
+def account_out(account):
+    return {"username": account.username, "name": account.name, "mode": "accounts"}
+
+
+@router.get("/config")
+def config():
+    """What the sign-in page can offer; public so it can render before sign-in."""
+    return {"mode": auth_mode(), "google": bool(google_settings())}
+
+
 @router.get("/me")
 def me():
     if auth_mode() == "local":
-        return {"username": "local", "mode": "local"}
+        return {"username": "local", "name": None, "mode": "local"}
     if not _username.get():
         raise HTTPException(401, "Sign in required")
-    return {"username": _username.get(), "mode": "accounts"}
+    with SessionLocal() as db:
+        return account_out(db.get(Account, uuid.UUID(current_owner()[8:])))
 
 
 @router.post("/login")
@@ -234,23 +310,126 @@ def login(body: LoginIn, request: Request, response: Response):
     reserve_login_attempt(request)
     with SessionLocal() as db:
         account = db.scalar(select(Account).where(Account.username == body.username.strip().lower()))
-        # Do equal password work for unknown usernames; do not reveal existence.
-        encoded = account.password_hash if account else f"pbkdf2_sha256${PASSWORD_ITERATIONS}${'00'*16}${'00'*32}"
-        if not verify_password(body.password, encoded) or account is None:
-            raise HTTPException(401, "Invalid username or password")
-        token = secrets.token_urlsafe(32)
-        seconds = limit("AUTH_SESSION_HOURS", 24) * 3600
-        db.execute(delete(AccountSession).where(AccountSession.expires_at <= func.now()))
-        old = request.cookies.get(COOKIE_NAME)
-        if old:
-            db.execute(delete(AccountSession).where(AccountSession.token_hash == token_digest(old)))
-        db.add(AccountSession(token_hash=token_digest(token), account_id=account.id,
-            expires_at=datetime.now(timezone.utc) + timedelta(seconds=seconds)))
-        db.commit()
-        response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="strict", max_age=seconds,
-            secure=os.environ.get("AUTH_COOKIE_SECURE", "false").lower() in {"true", "1", "yes"}, path="/")
-        response.headers["Cache-Control"] = "no-store"
-        return {"username": account.username, "mode": "accounts"}
+        # Do equal password work for unknown usernames and Google-only accounts; do not reveal which.
+        encoded = (account.password_hash if account and account.password_hash
+                   else f"pbkdf2_sha256${PASSWORD_ITERATIONS}${'00'*16}${'00'*32}")
+        if not verify_password(body.password, encoded) or account is None or account.password_hash is None:
+            raise HTTPException(401, "Invalid email or password")
+        start_session(db, account, request, response)
+        return account_out(account)
+
+
+@router.post("/signup", status_code=201)
+def signup(body: SignupIn, request: Request, response: Response):
+    if auth_mode() != "accounts":
+        raise HTTPException(409, "Sign-up is disabled in local mode")
+    reserve_login_attempt(request)
+    try:
+        account = register(body.email, body.password, body.name)
+    except ValueError as exc:
+        raise HTTPException(409 if "exists" in str(exc) else 422, str(exc)) from exc
+    with SessionLocal() as db:
+        start_session(db, account, request, response)
+    return account_out(account)
+
+
+# --- Google sign-in: OAuth 2.0 authorization code flow with PKCE, talking to Google directly ---
+
+GOOGLE_AUTH = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN = "https://oauth2.googleapis.com/token"
+OAUTH_COOKIE = "orchestrator_oauth"
+OAUTH_PATH = "/api/v1/auth/google"
+
+
+def google_settings():
+    client_id = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+    secret = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+    return (client_id, secret) if client_id and secret else None
+
+
+def google_redirect_uri(request):
+    return os.environ.get("GOOGLE_REDIRECT_URI", "").strip() or str(request.url_for("google_callback"))
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+@router.get("/google/start")
+def google_start(request: Request):
+    if auth_mode() != "accounts" or not (google := google_settings()):
+        raise HTTPException(404, "Google sign-in is not configured")
+    state, nonce, verifier = (secrets.token_urlsafe(32) for _ in range(3))
+    query = urlencode({"client_id": google[0], "redirect_uri": google_redirect_uri(request), "response_type": "code",
+                       "scope": "openid email profile", "state": state, "nonce": nonce, "prompt": "select_account",
+                       "code_challenge": b64url(hashlib.sha256(verifier.encode()).digest()),
+                       "code_challenge_method": "S256"})
+    response = RedirectResponse(f"{GOOGLE_AUTH}?{query}", status_code=302)
+    # Lax, not Strict: the callback arrives as a top-level navigation from Google, which Strict cookies skip.
+    response.set_cookie(OAUTH_COOKIE, f"{state}.{nonce}.{verifier}", max_age=600, httponly=True, samesite="lax",
+                        secure=secure_cookies(), path=OAUTH_PATH)
+    return response
+
+
+def google_identity(code, verifier, nonce, redirect_uri):
+    """Exchanges the code and returns the ID token's claims. The token comes straight from Google's token endpoint
+    over TLS, so OpenID Connect lets TLS stand in for the signature check (Core 1.0, 3.1.3.7); the issuer,
+    audience, expiry and nonce are still checked."""
+    client_id, secret = google_settings() or ("", "")
+    reply = httpx.post(GOOGLE_TOKEN, timeout=10, data={
+        "code": code, "client_id": client_id, "client_secret": secret, "redirect_uri": redirect_uri,
+        "grant_type": "authorization_code", "code_verifier": verifier})
+    reply.raise_for_status()
+    payload = reply.json()["id_token"].split(".")[1]
+    claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    if (claims.get("iss") not in {"accounts.google.com", "https://accounts.google.com"}
+            or claims.get("aud") != client_id or float(claims.get("exp", 0)) < time.time()
+            or not hmac.compare_digest(str(claims.get("nonce", "")), nonce)
+            or claims.get("email_verified") is not True or not claims.get("sub") or not claims.get("email")):
+        raise ValueError("Google returned an ID token that failed verification")
+    return claims
+
+
+def google_account(db, sub, email, name):
+    account = db.scalar(select(Account).where(Account.google_sub == sub).with_for_update())
+    if account:
+        return account
+    account = db.scalar(select(Account).where(Account.username == email).with_for_update())
+    if account is None:
+        account = Account(username=email, google_sub=sub, name=name, email_verified=True)
+        db.add(account)
+    else:
+        if not account.email_verified:
+            # Anyone could have registered this address without owning it. Google just proved the real owner,
+            # so the unproven password and its sessions stop working (account pre-hijacking).
+            account.password_hash = None
+            db.execute(delete(AccountSession).where(AccountSession.account_id == account.id))
+        account.google_sub, account.email_verified = sub, True
+        account.name = account.name or name
+    db.flush()
+    return account
+
+
+@router.get("/google/callback", name="google_callback")
+def google_callback(request: Request, code: str = "", state: str = ""):
+    failed = RedirectResponse("/?auth_error=google", status_code=302)
+    failed.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
+    if auth_mode() != "accounts" or not google_settings():
+        return failed
+    saved = request.cookies.get(OAUTH_COOKIE, "").split(".")
+    if len(saved) != 3 or not code or not hmac.compare_digest(saved[0], state):
+        return failed
+    reserve_login_attempt(request)
+    try:
+        claims = google_identity(code, saved[2], saved[1], google_redirect_uri(request))
+    except (httpx.HTTPError, KeyError, IndexError, ValueError):
+        return failed
+    response = RedirectResponse("/", status_code=302)
+    response.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
+    with SessionLocal() as db:
+        account = google_account(db, claims["sub"], claims["email"].strip().lower(), (claims.get("name") or "")[:100] or None)
+        start_session(db, account, request, response)
+    return response
 
 
 @router.post("/logout")
