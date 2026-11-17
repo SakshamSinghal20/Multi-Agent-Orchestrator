@@ -75,6 +75,16 @@ def test_read_pdf_refuses_too_many_pages(monkeypatch):
         documents.read_pdf(HANDBOOK)
 
 
+def test_read_pdf_caps_text_and_time(monkeypatch):
+    monkeypatch.setattr(documents, "MAX_TEXT_CHARS", 60)
+    with pytest.raises(documents.DocumentError, match="more text than can be read"):
+        documents.read_pdf(HANDBOOK)
+    monkeypatch.setattr(documents, "MAX_TEXT_CHARS", 3_000_000)
+    monkeypatch.setattr(documents, "READ_SECONDS", 0.001)  # less than the reading process needs to start
+    with pytest.raises(documents.DocumentError, match="took too long"):
+        documents.read_pdf(HANDBOOK)
+
+
 def test_split_overlaps_passages_and_never_crosses_a_page():
     words = [f"w{i}" for i in range(400)]
     passages = documents.split([(1, " ".join(words)), (2, "short page")])

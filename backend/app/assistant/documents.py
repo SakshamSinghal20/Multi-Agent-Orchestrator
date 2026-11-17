@@ -7,7 +7,6 @@ a page (so every passage has one page to cite), each passage is turned into a ve
 same way and the closest passages are returned. The PDF itself is kept on disk so a citation can open it at its page.
 """
 import hashlib
-import io
 import logging
 import os
 import re
@@ -16,11 +15,10 @@ import uuid
 from functools import cache
 from pathlib import Path
 
-from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
+from app.assistant import pdf_text
 from app.db import Document, DocumentChunk, SessionLocal
 
 log = logging.getLogger(__name__)
@@ -30,6 +28,8 @@ MODELS = Path(os.environ.get("EMBEDDING_CACHE_DIR") or DATA / "models")
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"  # 384 dimensions, ~67 MB, downloaded once into MODELS
 MAX_BYTES = 20_000_000
 MAX_PAGES = 300
+MAX_TEXT_CHARS = 3_000_000  # all pages together; a long book is ~1.5 million
+READ_SECONDS = 60
 MAX_DOCUMENTS = 10  # per chat
 CHUNK_WORDS = 180  # ~1,100 characters
 OVERLAP_WORDS = 30  # so a sentence cut at a passage boundary is whole in one of the two
@@ -42,22 +42,18 @@ class DocumentError(ValueError):
 # --- reading and splitting ---
 
 def read_pdf(data: bytes) -> tuple[int, list[tuple[int, str]]]:
-    """The page count, and each page's text as (page number from 1, text). Pages without text are left out."""
+    """The page count, and each page's text as (page number from 1, text). Pages without text are left out. The
+    reading itself happens in a separate process with time and memory limits (pdf_text.py)."""
     if not data.startswith(b"%PDF-"):
         raise DocumentError("That file isn't a PDF.")
     try:
-        reader = PdfReader(io.BytesIO(data))
-        if reader.is_encrypted:
-            raise DocumentError("That PDF is password-protected. Remove the password and attach it again.")
-        if len(reader.pages) > MAX_PAGES:
-            raise DocumentError(f"That PDF has {len(reader.pages)} pages; the limit is {MAX_PAGES}.")
-        pages = [(n, page.extract_text() or "") for n, page in enumerate(reader.pages, 1)]
-    except PdfReadError:
-        raise DocumentError("That PDF couldn't be read. It may be damaged.")
+        count, pages = pdf_text.read(data, MAX_PAGES, MAX_TEXT_CHARS, READ_SECONDS)
+    except pdf_text.Unreadable as exc:
+        raise DocumentError(str(exc))
     pages = [(n, text) for n, text in pages if text.strip()]
     if not pages:
         raise DocumentError("That PDF has no text to read. It may be scanned pages, which aren't supported yet.")
-    return len(reader.pages), pages
+    return count, pages
 
 
 def split(pages: list[tuple[int, str]]) -> list[tuple[int, str]]:
