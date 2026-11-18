@@ -415,7 +415,7 @@ def google_account(db, sub, email, name):
 
 @router.get("/google/callback", name="google_callback")
 def google_callback(request: Request, code: str = "", state: str = ""):
-    failed = RedirectResponse("/?auth_error=google", status_code=302)
+    failed = RedirectResponse("/login?auth_error=google", status_code=302)
     failed.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
     if auth_mode() != "accounts" or not google_settings():
         return failed
@@ -427,7 +427,7 @@ def google_callback(request: Request, code: str = "", state: str = ""):
         claims = google_identity(code, saved[2], saved[1], google_redirect_uri(request))
     except (httpx.HTTPError, KeyError, IndexError, ValueError):
         return failed
-    response = RedirectResponse("/", status_code=302)
+    response = RedirectResponse("/chat", status_code=302)
     response.delete_cookie(OAUTH_COOKIE, path=OAUTH_PATH)
     with SessionLocal() as db:
         account = google_account(db, claims["sub"], claims["email"].strip().lower(), (claims.get("name") or "")[:100] or None)

@@ -103,7 +103,7 @@ def test_google_sign_in_creates_a_verified_account_with_pkce(google, db):
     identity = claims(query)
     google["token"] = id_token(**identity)
     response = client.get("/api/v1/auth/google/callback", params={"code": "abc", "state": query["state"]})
-    assert response.status_code == 302 and response.headers["location"] == "/"
+    assert response.status_code == 302 and response.headers["location"] == "/chat"
     assert google["data"]["code_verifier"] and google["data"]["redirect_uri"] == query["redirect_uri"]
     assert client.get("/api/v1/auth/me").json() == {"username": identity["email"], "name": "Ravi", "mode": "accounts"}
     account = db.scalar(select(auth.Account).where(auth.Account.google_sub == identity["sub"]))
@@ -120,7 +120,7 @@ def test_google_rejects_tokens_that_fail_verification(google, bad):
     query = start(client)
     google["token"] = id_token(**claims(query, **bad))
     response = client.get("/api/v1/auth/google/callback", params={"code": "abc", "state": query["state"]})
-    assert response.headers["location"] == "/?auth_error=google"
+    assert response.headers["location"] == "/login?auth_error=google"
     assert client.get("/api/v1/auth/me").status_code == 401
 
 
@@ -129,10 +129,10 @@ def test_google_callback_rejects_a_forged_state(google):
     query = start(client)
     google["token"] = id_token(**claims(query))
     response = client.get("/api/v1/auth/google/callback", params={"code": "abc", "state": "attacker"})
-    assert response.headers["location"] == "/?auth_error=google"
+    assert response.headers["location"] == "/login?auth_error=google"
     assert "url" not in google  # no code exchange without a matching state
     assert browser().get("/api/v1/auth/google/callback", params={"code": "abc", "state": query["state"]}).headers[
-        "location"] == "/?auth_error=google"  # a browser without the cookie can't finish someone else's flow
+        "location"] == "/login?auth_error=google"  # a browser without the cookie can't finish someone else's flow
 
 
 def test_google_takes_back_an_address_someone_registered_without_owning(google, db):
@@ -166,5 +166,5 @@ def test_google_won_t_relink_an_address_to_a_different_google_identity(google):
     query = start(other)
     google["token"] = id_token(**claims(query, email=identity["email"], sub="another-google-user"))
     response = other.get("/api/v1/auth/google/callback", params={"code": "abc", "state": query["state"]})
-    assert response.headers["location"] == "/?auth_error=google"
+    assert response.headers["location"] == "/login?auth_error=google"
     assert other.get("/api/v1/auth/me").status_code == 401
