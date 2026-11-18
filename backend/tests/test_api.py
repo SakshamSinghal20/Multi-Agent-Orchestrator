@@ -83,3 +83,13 @@ def test_index_page_and_request_id_header():
     assert response.status_code == 200
     assert "Brief the team" in response.text
     assert response.headers["X-Request-ID"].startswith("req_")
+
+
+def test_app_pages_are_served_by_the_app_and_unknown_api_paths_stay_404():
+    # The browser routes /login, /signup and /chat/<id>; a refresh or pasted link must still get the app.
+    for path in ("/login", "/signup", "/chat", "/chat/7d1f6a1e-0000-4000-8000-000000000000", "/somewhere-else"):
+        response = client.get(path)
+        assert response.headers["content-type"].startswith("text/html"), path
+    for path in ("/api/v1/no-such-thing", "/assets/no-such-file.js"):
+        response = client.get(path)
+        assert response.status_code == 404 and response.headers["content-type"].startswith("application/json"), path

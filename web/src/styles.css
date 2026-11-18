@@ -656,3 +656,12 @@ input, textarea { caret-color: var(--accent-text); accent-color: var(--accent); 
 .project-picker button { font: inherit; font-size: .8rem; padding: .3rem .45rem; color: var(--muted); background: transparent; border: 1px solid var(--line); border-radius: .35rem; margin-right: .35rem; }
 .project-picker button:hover { background: var(--sunken); color: var(--ink); }
 .chat-head h1 small { font-size: inherit; font-weight: normal; }
+
+/* --- an address the app doesn't have --- */
+.not-found {
+  min-height: 100svh; display: grid; place-content: center; justify-items: start; gap: 14px; max-width: 34rem;
+  margin: 0 auto; padding: 24px 20px;
+}
+.not-found h1 { margin: 12px 0 0; font-size: clamp(26px, 4vw, 36px); line-height: 1.15; letter-spacing: -0.02em; }
+.not-found p { margin: 0; color: var(--muted); }
+.not-found .primary { text-decoration: none; display: inline-block; margin-top: 6px; }

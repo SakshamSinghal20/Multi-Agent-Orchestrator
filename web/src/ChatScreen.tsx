@@ -3,6 +3,7 @@ import WarpGradient from "./components/ui/warp-gradient";
 // The signed-in screen: the chat list, the open conversation, and the Code agent's files beside it. It owns the state
 // and sending a message; Transcript shows the messages and Composer takes the next one.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useParams } from "react-router";
 import {
   Account, AgentInfo, ApiError, ChatDetail, ChatSummary, DocumentInfo, FileEntry, Message, Project, Source, Step, api,
   attachDocument, json, sendMessage,
@@ -14,7 +15,10 @@ import Sidebar from "./Sidebar";
 import ProjectPicker from "./ProjectPicker";
 import Transcript, { Live } from "./Transcript";
 
-export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedOut: () => void }) {
+export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedOut: (explicitly?: boolean) => void }) {
+  // The open chat is the one in the address (/chat/<id>); /chat alone is a new chat.
+  const { chatId } = useParams();
+  const navigate = useNavigate();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [chats, setChats] = useState<ChatSummary[]>([]);
@@ -81,7 +85,18 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     return () => removeEventListener("keydown", close);
   }, [sidebarOpen]);
 
-  async function openChat(id: string | null) {
+  /** Opens a chat by moving to its address; the effect below then loads it. */
+  function openChat(id: string | null) {
+    navigate(id ? `/chat/${id}` : "/chat");
+  }
+
+  useEffect(() => {
+    const id = chatId ?? null;
+    if (id !== active.current) loadChat(id);  // a new chat already open under its new address isn't reloaded
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chatId]);
+
+  async function loadChat(id: string | null) {
     abort.current?.abort();
     active.current = id;
     setActiveId(id);
@@ -96,9 +111,17 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     refreshDocuments(id);
     try {
       const chat = await api<ChatDetail>(`/chats/${id}`);
-      if (active.current === id) setMessages(chat.messages);
+      if (active.current !== id) return;
+      setMessages(chat.messages);
+      setProjectId(chat.project_id || "");  // a linked chat opens with its project's list beside it
     } catch (e) {
-      fail(e);
+      if (e instanceof ApiError && e.status === 404 && active.current === id) {
+        // Not a chat, or not yours: back to a new chat, saying why (the address change doesn't reload anything).
+        active.current = null;
+        setActiveId(null);
+        navigate("/chat", { replace: true });
+        setNotice("That chat doesn't exist, or it isn't yours.");
+      } else fail(e);
     }
   }
 
@@ -109,6 +132,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     active.current = chat.id;
     setActiveId(chat.id);
     setChats((list) => [chat, ...list]);
+    navigate(`/chat/${chat.id}`, { replace: true });  // the new chat gets its own address, keeping the reply going
     if (projectId) { refreshFiles(chat.id); refreshDocuments(chat.id); }
     return chat.id;
   }
@@ -215,7 +239,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         onChanged={refreshChats}
         onDeleted={(id) => { if (id === activeId) openChat(null); refreshChats(); }}
         onError={fail}
-        onSignedOut={onSignedOut}
+        onSignedOut={() => onSignedOut(true)}
       />
       <button className="scrim" aria-label="Close the chat list" onClick={closeSidebar} tabIndex={-1} />
       <main className="chat">

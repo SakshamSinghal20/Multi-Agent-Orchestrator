@@ -247,3 +247,13 @@ def email_preview(run_id: uuid.UUID, db: Session = Depends(get_db)):
         return build_preview(db, run)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
+
+
+# The React app routes its own pages in the browser (/login, /signup, /chat/<id>), so any other address that isn't
+# the API or the built files gets the app, which shows its own "not found" page. Declared last, so every real
+# route above matches first.
+@app.get("/{path:path}", include_in_schema=False)
+def app_page(path: str):
+    if path.startswith(("api/", "assets/")):
+        raise HTTPException(status_code=404, detail="Not found")
+    return index()

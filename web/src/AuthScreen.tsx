@@ -2,14 +2,11 @@ import { FormEvent, useState } from "react";
 import { Account, AuthConfig, api, json } from "./api";
 import { Logo } from "./marks";
 
-/** Google sent the visitor back without signing them in: they go straight to this screen with the reason. */
-export const googleFailed = new URLSearchParams(location.search).get("auth_error") === "google";
-if (googleFailed) history.replaceState(null, "", "/");
-
-export default function AuthScreen({ config, onSignedIn, initialMode = "signin", onBack }: {
-  config: AuthConfig; onSignedIn: (a: Account) => void; initialMode?: "signin" | "signup"; onBack?: () => void;
+// The tab follows the address (/login or /signup), so either can be linked to; App switches between them.
+export default function AuthScreen({ config, onSignedIn, mode, onMode, googleFailed = false, onBack }: {
+  config: AuthConfig; onSignedIn: (a: Account) => void; mode: "signin" | "signup";
+  onMode: (mode: "signin" | "signup") => void; googleFailed?: boolean; onBack: () => void;
 }) {
-  const [mode, setMode] = useState<"signin" | "signup">(initialMode);
   const [error, setError] = useState(googleFailed ? "Google sign-in didn't finish. Try again." : "");
   const [busy, setBusy] = useState(false);
 
@@ -35,14 +32,14 @@ export default function AuthScreen({ config, onSignedIn, initialMode = "signin",
   return (
     <main className="auth">
       <section className="auth-intro">
-        {onBack ? <button className="logo-button" onClick={onBack} aria-label="Back to the start page"><Logo /></button> : <Logo />}
+        <button className="logo-button" onClick={onBack} aria-label="Back to the start page"><Logo /></button>
         <h1>One conversation, a team of agents behind it.</h1>
         <p>Ask anything. The right agent picks it up, and you can see which one answered.</p>
       </section>
       <section className="auth-panel" aria-labelledby="auth-title">
         <div className="tabs" role="tablist">
           {(["signin", "signup"] as const).map((m) => (
-            <button key={m} role="tab" aria-selected={mode === m} onClick={() => { setMode(m); setError(""); }}>
+            <button key={m} role="tab" aria-selected={mode === m} onClick={() => { onMode(m); setError(""); }}>
               {m === "signin" ? "Sign in" : "Create account"}
             </button>
           ))}
