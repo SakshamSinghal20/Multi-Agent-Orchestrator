@@ -11,11 +11,6 @@
   --accent-soft: #d6e7e1;
   --danger: #a3372c;
   --user: #dde7e1;
-  --agent-chat: #0e6b5f;
-  --agent-search: #3b5c9e;
-  --agent-code: #8a5a12;
-  --agent-docs: #7a3e6b;
-  --agent-deep: #3f4a55;
   --code-bg: #f3f6f2;
   --focus: #1f8f7f;
   --sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -37,11 +32,6 @@
   --accent-soft: #1f3a35;
   --danger: #ef8a7c;
   --user: #24302c;
-  --agent-chat: #3fa595;
-  --agent-search: #7f9be0;
-  --agent-code: #d9a54a;
-  --agent-docs: #d08bc0;
-  --agent-deep: #b4c0cb;
   --code-bg: #101614;
   --focus: #7fd8c9;
   color-scheme: dark;
@@ -177,11 +167,7 @@ button { cursor: pointer; }
   padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .byline { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.agent-mark {
-  flex: none; width: 20px; height: 20px; border-radius: 6px; display: inline-grid; place-items: center;
-  color: var(--accent-ink); font-size: 11px; font-weight: 700;
-}
-.agent-mark.pending { background: var(--line); }
+.agent-mark { flex: none; width: 20px; height: 20px; display: inline-block; position: relative; }
 .agent-name { font-weight: 600; font-size: 14px; }
 .model { font-size: 12px; color: var(--faint); }
 .turn-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
@@ -259,7 +245,7 @@ button { cursor: pointer; }
   border-radius: 999px; padding: 3px 11px 3px 9px; font-size: 13px; color: var(--muted);
 }
 .agent-picker button[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--ink); font-weight: 500; }
-.agent-picker .agent-mark { width: 16px; height: 16px; font-size: 9px; border-radius: 5px; }
+.agent-picker .agent-mark { width: 16px; height: 16px; }
 .input-row { display: flex; align-items: flex-end; gap: 8px; }
 .input-row textarea {
   flex: 1; resize: none; border: 0; outline: 0; background: transparent; padding: 6px 4px; max-height: 240px; line-height: 1.5;
@@ -311,7 +297,6 @@ button { cursor: pointer; }
 .source-host { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* --- the Code agent: its steps in a reply, the files panel and the preview --- */
-.agent-mark { letter-spacing: -0.06em; }
 .activity { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 2px; font-size: 13px; }
 .activity details > summary { list-style: none; cursor: pointer; }
 .activity details > summary::-webkit-details-marker { display: none; }
@@ -499,7 +484,7 @@ button { cursor: pointer; }
   border: 1px solid var(--line); color: var(--muted); font-size: 13px; transition: background 0.2s, color 0.2s, border-color 0.2s;
 }
 .demo-chip:first-child { padding-left: 10px; }
-.demo-chip .agent-mark { width: 16px; height: 16px; font-size: 9px; border-radius: 5px; }
+.demo-chip .agent-mark { width: 16px; height: 16px; }
 .demo-chip.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .demo-text { margin: 14px 2px 0; min-height: 3.1em; font-size: 17px; line-height: 1.55; color: var(--ink); }
 .demo-caret {
@@ -512,7 +497,7 @@ button { cursor: pointer; }
   color: var(--muted); font-size: 14px; opacity: 0; transform: translateY(-3px); transition: opacity 0.3s, transform 0.3s;
 }
 .demo-note.shown { opacity: 1; transform: none; }
-.demo-note .agent-mark { width: 18px; height: 18px; font-size: 10px; border-radius: 5px; }
+.demo-note .agent-mark { width: 18px; height: 18px; }
 .landing-cta { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; margin-top: 26px; }
 @media (max-width: 640px) {
   .landing-nav { padding: 14px 16px; }
@@ -559,4 +544,52 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   /* No travelling: a steady glowing border says the same thing. */
   .beam-ring { animation: none; background: var(--accent); }
+}
+
+/* --- the agents' ghosts (marks.tsx): a colour swirl clipped to the ghost's outline, and two blinking eyes --- */
+.ghost-body {
+  position: absolute; inset: 0; overflow: hidden; clip-path: url(#ghost-shape);
+  background:
+    radial-gradient(circle at 78% 82%, var(--ghost-3), transparent 55%),
+    radial-gradient(circle at 42% 28%, var(--ghost-1), transparent 60%),
+    var(--ghost-2);
+}
+.ghost-swirl {
+  /* soft blobs of colour (a pale streak, a dark one, a deep one) that slowly turn, like smoke inside the ghost */
+  position: absolute; inset: -30%; will-change: transform;
+  background:
+    radial-gradient(ellipse 34% 14% at 52% 58%, var(--ghost-1), transparent 100%),
+    radial-gradient(ellipse 30% 13% at 44% 66%, color-mix(in srgb, var(--ghost-3) 45%, #1c1b2b), transparent 100%),
+    radial-gradient(ellipse 22% 30% at 70% 40%, color-mix(in srgb, var(--ghost-1) 70%, transparent), transparent 100%),
+    radial-gradient(ellipse 30% 24% at 30% 72%, var(--ghost-3), transparent 100%);
+  animation: ghost-swirl 9s linear infinite;
+  animation-delay: var(--ghost-delay);
+}
+.ghost-eyes {
+  position: absolute; inset: 0; animation: ghost-glance 7s ease-in-out infinite; animation-delay: var(--ghost-delay);
+}
+.ghost-eyes i {
+  position: absolute; top: 30%; width: 18%; height: 28%; border-radius: 50%; background: #fafafa;
+  box-shadow: 0 0 1px rgb(0 0 0 / 0.25); transform-origin: 50% 60%;
+  animation: ghost-blink 5.5s ease-in-out infinite; animation-delay: var(--ghost-delay);
+}
+.ghost-eyes i:first-child { left: 29%; }
+.ghost-eyes i:last-child { left: 53%; }
+.ghost.busy .ghost-eyes { animation-name: ghost-search; animation-duration: 1.6s; }
+.ghost.busy .ghost-swirl { animation-duration: 3.5s; }
+@keyframes ghost-swirl { to { transform: rotate(360deg); } }
+@keyframes ghost-blink { 0%, 90%, 100% { transform: scaleY(1); } 94% { transform: scaleY(0.1); } }
+@keyframes ghost-glance {
+  0%, 30%, 100% { transform: translate(0, 0); }
+  40%, 55% { transform: translate(-6%, 1%); }
+  65%, 80% { transform: translate(6%, 0); }
+}
+@keyframes ghost-search {
+  0%, 100% { transform: translate(-7%, 0); }
+  25% { transform: translate(0, -4%); }
+  50% { transform: translate(7%, 0); }
+  75% { transform: translate(0, 3%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ghost-swirl, .ghost-eyes, .ghost-eyes i { animation: none; }
 }

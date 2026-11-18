@@ -70,7 +70,7 @@ function AssistantTurn({ chatId, message, live, error, onRunFinished }: {
   return (
     <article className="turn assistant">
       <div className="byline">
-        {agent ? <AgentMark agent={agent} /> : <span className="agent-mark pending" aria-hidden="true" />}
+        <AgentMark agent={agent} busy={!!live} />
         <span className="agent-name">{agent ? agent[0].toUpperCase() + agent.slice(1) : "Choosing an agent"}</span>
         {model && <span className="model" title={message?.model ?? ""}>{model}</span>}
       </div>
