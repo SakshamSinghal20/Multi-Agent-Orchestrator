@@ -2,7 +2,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { Message, Source, Step, replyPdfUrl } from "./api";
 import Markdown, { citedNumbers } from "./Markdown";
-import { AgentMark } from "./marks";
+import { AgentMark, agentName } from "./marks";
 import RunCard from "./RunCard";
 import ReplyEditor from "./ReplyEditor";
 
@@ -51,6 +51,14 @@ const STARTERS: Record<string, { line: string; examples: string[] }> = {
       "Summarise the attached PDF in five bullet points",
       "What are the key dates and deadlines in this document?",
       "List every figure the document mentions, with its page",
+    ],
+  },
+  analyst: {
+    line: "Data answers questions about CSV and Excel files you attach with the paperclip, with exact calculations.",
+    examples: [
+      "Average salary by department in employees.csv",
+      "Total sales per region",
+      "How many orders came from each city?",
     ],
   },
   deep: {
@@ -118,7 +126,7 @@ function AssistantTurn({ chatId, message, live, error, onRunFinished }: {
     <article className="turn assistant">
       <div className="byline">
         <AgentMark agent={agent} busy={!!live} />
-        <span className="agent-name">{agent ? agent[0].toUpperCase() + agent.slice(1) : "Choosing an agent"}</span>
+        <span className="agent-name">{agent ? agentName(agent) : "Choosing an agent"}</span>
         {model && <span className="model" title={message?.model ?? ""}>{model}</span>}
       </div>
       {message?.run_id && (

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
   Account, AgentInfo, ApiError, ChatDetail, ChatSummary, DocumentInfo, FileEntry, Message, Project, Source, Step, api,
-  attachDocument, json, sendMessage,
+  attachDocument, attachTable, json, sendMessage,
 } from "./api";
 import Attachments from "./Attachments";
 import Composer from "./Composer";
@@ -47,6 +47,8 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   }
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [analystChat, setAnalystChat] = useState<string | null>(null);
+  const [analystTable, setAnalystTable] = useState<string | undefined>(undefined);
+  const [tables, setTables] = useState<string[]>([]);
   const [filesOpen, setFilesOpen] = useState(false);
   const [documents, setDocuments] = useState<DocumentInfo[]>([]);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -69,6 +71,9 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   const reloadMessages = useCallback(() => {
     const id = active.current;
     if (id) api<ChatDetail>(`/chats/${id}`).then((chat) => active.current === id && setMessages(chat.messages)).catch(fail);
+  }, [fail]);
+  const refreshTables = useCallback((id: string) => {
+    api<string[]>(`/chats/${id}/datasets`).then((list) => active.current === id && setTables(list)).catch(fail);
   }, [fail]);
   const refreshDocuments = useCallback((id: string) => {
     api<DocumentInfo[]>(`/chats/${id}/documents`).then((list) => active.current === id && setDocuments(list)).catch(fail);
@@ -117,9 +122,11 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     setFiles([]);
     setFilesOpen(false);
     setDocuments([]);
+    setTables([]);
     if (!id) return;
     refreshFiles(id);
     refreshDocuments(id);
+    refreshTables(id);
     try {
       const chat = await api<ChatDetail>(`/chats/${id}`);
       if (active.current !== id) return;
@@ -144,7 +151,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     setActiveId(chat.id);
     setChats((list) => [chat, ...list]);
     navigate(`/chat/${chat.id}`, { replace: true });  // the new chat gets its own address, keeping the reply going
-    if (projectId) { refreshFiles(chat.id); refreshDocuments(chat.id); }
+    if (projectId) { refreshFiles(chat.id); refreshDocuments(chat.id); refreshTables(chat.id); }
     return chat.id;
   }
 
@@ -154,6 +161,12 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     setUploading(file.name);
     try {
       const id = await ensureChat();
+      if (/\.(csv|xlsx)$/i.test(file.name)) {  // a table for the Data agent
+        const { name } = await attachTable(id, file);
+        if (active.current === id) setTables((list) => list.includes(name) ? list : [...list, name]);
+        refreshFiles(id);
+        return;
+      }
       const added = await attachDocument(id, file);
       // The same PDF attached again comes back as the existing document, so it isn't listed twice.
       if (active.current === id) setDocuments((list) => list.some((d) => d.id === added.id) ? list : [...list, added]);
@@ -260,9 +273,6 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
             <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           </button>
           <h1>{projectId && <small>{projects.find((p) => p.id === projectId)?.name} / </small>}{title}</h1>
-          <button className="files-button" onClick={async () => {
-            try { setAnalystChat(await ensureChat()); } catch (e) { fail(e); }
-          }}>Spreadsheet analyst</button>
           {files.length > 0 && (
             <button className="files-button" aria-expanded={filesOpen} onClick={() => setFilesOpen((open) => !open)}>
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h4l1.5 1.5H14v8H2z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>
@@ -273,7 +283,8 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         <Transcript chatId={activeId} agent={agent} messages={messages} live={live} errors={errors} onPick={send} onRunFinished={reloadMessages} />
         <div className="composer-wrap">
           {notice && <p className="notice" role="alert">{notice}</p>}
-          <Attachments documents={documents} uploading={uploading} onRemove={removeDocument} />
+          <Attachments documents={documents} tables={tables} uploading={uploading} onRemove={removeDocument}
+                       onOpenTable={(name) => { setAnalystTable(name); setAnalystChat(activeId); }} />
           <Composer
             agents={agents}
             agent={agent}
@@ -287,8 +298,8 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
           />
         </div>
       </main>
-      {analystChat && analystChat === activeId && <DataAnalyst key={analystChat} chatId={analystChat} onClose={() => setAnalystChat(null)}
-        onUpload={() => refreshFiles(analystChat)} />}
+      {analystChat && analystChat === activeId && <DataAnalyst key={`${analystChat}-${analystTable}`} chatId={analystChat} initial={analystTable}
+        onClose={() => setAnalystChat(null)} onUpload={() => { refreshFiles(analystChat); refreshTables(analystChat); }} />}
       {filesOpen && activeId && files.length > 0 && (
         <FilesPanel chatId={activeId} title={title} files={files} onClose={() => setFilesOpen(false)} onError={fail} />
       )}

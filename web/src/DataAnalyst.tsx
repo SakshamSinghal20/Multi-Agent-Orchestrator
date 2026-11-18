@@ -64,8 +64,8 @@ function Chart({ result }: { result: Result }) {
   </section>;
 }
 
-export default function DataAnalyst({ chatId, onClose, onUpload }: {
-  chatId: string; onClose: () => void; onUpload: () => void;
+export default function DataAnalyst({ chatId, initial, onClose, onUpload }: {
+  chatId: string; initial?: string; onClose: () => void; onUpload: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [names, setNames] = useState<string[]>([]);
@@ -85,11 +85,12 @@ export default function DataAnalyst({ chatId, onClose, onUpload }: {
     (async () => {
       const list = await api<string[]>(base, {signal: controller.signal});
       setNames(list);
-      if (list.length) select(await api<Data>(base + "/" + encodeURIComponent(list[0]), {signal: controller.signal}));
+      const first = initial && list.includes(initial) ? initial : list[0];
+      if (first) select(await api<Data>(base + "/" + encodeURIComponent(first), {signal: controller.signal}));
     })().catch(e => { if (!controller.signal.aborted) setError(String(e.message)); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [base]);
+  }, [base, initial]);
   function select(next: Data) {
     setData(next); setGroup(""); setColumn(next.columns[0]); setResult(null);
   }
