@@ -1,3 +1,4 @@
+import DataAnalyst from "./DataAnalyst";
 import WarpGradient from "./components/ui/warp-gradient";
 // The signed-in screen: the chat list, the open conversation, and the Code agent's files beside it. It owns the state
 // and sending a message; Transcript shows the messages and Composer takes the next one.
@@ -39,6 +40,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#chat-sidebar .sidebar-brand button")?.focus());
   }
   const [files, setFiles] = useState<FileEntry[]>([]);
+  const [analystChat, setAnalystChat] = useState<string | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
   const [documents, setDocuments] = useState<DocumentInfo[]>([]);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -223,6 +225,9 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
             <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           </button>
           <h1>{projectId && <small>{projects.find((p) => p.id === projectId)?.name} / </small>}{title}</h1>
+          <button className="files-button" onClick={async () => {
+            try { setAnalystChat(await ensureChat()); } catch (e) { fail(e); }
+          }}>Spreadsheet analyst</button>
           {files.length > 0 && (
             <button className="files-button" aria-expanded={filesOpen} onClick={() => setFilesOpen((open) => !open)}>
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h4l1.5 1.5H14v8H2z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>
@@ -247,6 +252,8 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
           />
         </div>
       </main>
+      {analystChat && analystChat === activeId && <DataAnalyst key={analystChat} chatId={analystChat} onClose={() => setAnalystChat(null)}
+        onUpload={() => refreshFiles(analystChat)} />}
       {filesOpen && activeId && files.length > 0 && (
         <FilesPanel chatId={activeId} title={title} files={files} onClose={() => setFilesOpen(false)} onError={fail} />
       )}

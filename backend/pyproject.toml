@@ -29,6 +29,8 @@ dependencies = [
   "python-multipart>=0.0.20",
   "fastembed>=0.7,<1",
   "pgvector>=0.4,<1",
+  "openpyxl>=3.1,<4",
+  "defusedxml>=0.7,<1",
   # PDF reports: answers are Markdown, turned into HTML that Chromium (already used for shopping) prints.
   "markdown-it-py>=3,<5",
 ]

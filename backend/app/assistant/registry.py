@@ -10,7 +10,7 @@ from typing import Literal
 from langchain_core.messages import BaseMessage
 from pydantic import create_model
 
-from app.assistant import chat_agent, code_agent, deep_agent, document_agent, search_agent
+from app.assistant import chat_agent, code_agent, datasets, deep_agent, document_agent, search_agent
 from app.assistant.base import Agent
 from app.llm import ask_llm, prompt
 
@@ -27,6 +27,8 @@ AGENTS = {a.id: a for a in [
     Agent("docs", "Docs", "Answers questions about the PDFs attached to this conversation, citing their pages: "
           "summaries, facts, figures and explanations from those documents.", document_agent.reply,
           context=document_agent.router_context),
+    Agent("analyst", "Data", "Answers questions about uploaded CSV and Excel data using grouped numeric calculations.",
+          datasets.reply, context=datasets.router_context),
     Agent("deep", "Deep", "Plans a multi-step goal across the other agents and the shopping research team, runs it "
           "after you confirm the plan, and posts the answer here.", deep_agent.reply, routable=False),
 ]}

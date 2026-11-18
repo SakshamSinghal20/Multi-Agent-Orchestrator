@@ -1,0 +1,13 @@
+.data-analyst { width: min(46rem, 94vw); max-height: 86dvh; overflow: auto; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 16px; padding: 20px; }
+.data-analyst::backdrop { background: rgb(0 0 0 / 65%); }
+.data-analyst header, .dataset-fields { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.data-analyst header { justify-content: space-between; }
+.data-analyst h2 { font-size: 1.25rem; margin: 0; }
+.data-analyst fieldset { min-width: 0; border: 0; padding: 0; }
+.data-analyst label { display: grid; gap: 4px; margin: .75rem 0; color: var(--muted); }
+.data-analyst input, .data-analyst select, .data-analyst button { min-width: 0; padding: .45rem .65rem; background: var(--sunken); color: var(--ink); border: 1px solid var(--line); border-radius: 7px; }
+.data-analyst button + button { margin-left: .5rem; }
+.data-analyst canvas { width: 100%; height: auto; }
+.dataset-scroll { max-height: 15rem; overflow: auto; }
+.dataset-scroll table { border-collapse: collapse; }
+.dataset-scroll th, .dataset-scroll td { border-bottom: 1px solid var(--line); padding: .3rem .6rem; text-align: left; }
