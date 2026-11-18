@@ -77,14 +77,8 @@ export default function Sidebar({ onClose, projectPicker, me, chats, activeId, o
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           New chat
         </button>
-        <a className="research-link" href="/research">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 12h10M5 10V7m3 3V4m3 6V6" strokeLinecap="round" /></svg>
-          Research runs
-          <svg className="research-arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </a>
       </div>
       <div className="sidebar-history">
-        <h2>Chat history</h2>
         <label className="sidebar-search">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="7" cy="7" r="4" /><path d="m10 10 3 3" strokeLinecap="round" /></svg>
           <input type="search" aria-label="Search chats" placeholder="Search chats" value={query}
@@ -116,7 +110,6 @@ export default function Sidebar({ onClose, projectPicker, me, chats, activeId, o
                     <>
                       <button className="chat-link" aria-current={chat.id === activeId ? "page" : undefined}
                               onClick={() => onOpen(chat.id)}>
-                        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 3h10v7H7l-3 3v-3H3z" strokeLinejoin="round" /></svg>
                         <span>{chat.title}</span>
                       </button>
                       <span className="chat-actions">
@@ -136,6 +129,11 @@ export default function Sidebar({ onClose, projectPicker, me, chats, activeId, o
         ))}
       </nav>
       <div className="sidebar-foot">
+        <a className="research-link" href="/research">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 12h10M5 10V7m3 3V4m3 6V6" strokeLinecap="round" /></svg>
+          Research runs
+          <svg className="research-arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </a>
         <div className="account">
           <span className="avatar" aria-hidden="true">{who.slice(0, 1).toUpperCase()}</span>
           <span className="who">
