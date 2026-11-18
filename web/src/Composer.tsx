@@ -25,7 +25,9 @@ export default function Composer({ agents, agent, onAgent, draft, onDraft, busy,
 
   const choices = [{ id: "auto", label: "Auto", description: "Let the router pick the agent for each message." }, ...agents];
   return (
-    <form className="composer" onSubmit={(e) => { e.preventDefault(); onSend(); }}>
+    <form className={`composer${busy ? " working" : ""}`} onSubmit={(e) => { e.preventDefault(); onSend(); }}>
+      {/* A beam of light travels the border while a reply is being written (styles.css, "the working beam"). */}
+      <span className="beam" aria-hidden="true"><span className="beam-ring" /></span>
       <div className="agent-picker" role="radiogroup" aria-label="Agent">
         {choices.map((a) => (
           <button key={a.id} type="button" role="radio" aria-checked={agent === a.id} title={a.description}
