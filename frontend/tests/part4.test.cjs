@@ -37,3 +37,33 @@ test('actual watch and poll never reuse or display a previous account same-run r
 test('a stale successful API mutation is rejected before its caller can navigate',async()=>{let release;const h=actualRunHarness(()=>new Promise(resolve=>release=resolve));const request=h.run('api("/runs",{method:"POST",body:"{}"})');h.run('accountEpoch++');release(response({id:'private-run'}));await assert.rejects(request,error=>error.staleSession===true);});
 test('canonical prices keep the newest observation for a listing before comparing stores',()=>{const h=harness();const candidate={name:'Device A',product_id:'a',url:'https://shop.example/a',price_inr:100};h.ctx.aliasPlan={steps:[{tool:'agent.research',status:'COMPLETED',result:{candidates:[candidate]}},{tool:'agent.price',status:'COMPLETED',result:{prices:[{name:candidate.name,product_id:'a',matched_offers:[{...candidate,price_inr:80,observed_at:'2026-01-01T00:00:00Z'}],cheapest:{...candidate,price_inr:120,observed_at:'2026-11-16T00:00:00Z'}}]}}]};const data=h.run('comparisonData(aliasPlan)');assert.equal(data[0].offer.price_inr,120);assert.equal(data[0].offer.observed_at,'2026-11-16T00:00:00Z');});
 test('an old poll 401 cannot clear a newer account watching the same run ID',async()=>{const pending=[];let calls=0;const h=actualRunHarness(async url=>{calls++;if(calls<=3)return new Promise(resolve=>pending.push(resolve));return response(url.endsWith('/plan')?null:url.includes('/events')?[]:{id:'a',goal:'New account goal',status:'COMPLETED',state_version:1});});h.run('watch("a");showSignedOut();accountEpoch++;watch("a")');await h.run('poll()');pending.forEach(resolve=>resolve(response({error:{message:'Old session expired'}},401)));await new Promise(resolve=>setImmediate(resolve));assert.equal(h.document.getElementById('run').hidden,false);assert.equal(h.document.getElementById('run-goal').textContent,'New account goal');assert.equal(h.run('runId'),'a');});
+
+test('historical price movement follows observation dates and states conflicting evidence and caveats',()=>{
+  const h=harness();
+  const base={name:'Phone', product_id:'same', specs:[{criterion:'RAM',status:'supported',value:'8 GB',evidence:[]}]};
+  h.ctx.selected=[
+    {...base,runLabel:'Later',offer:{price_inr:90,observed_at:'2026-11-01',store:'amazon'},runCaveats:['Stock uncertain']},
+    {...base,runLabel:'Earlier',offer:{price_inr:120,observed_at:'2026-10-01',store:'flipkart'},
+      specs:[{criterion:'RAM',status:'conflicting',evidence:[{retrieved_at:'2026-10-01'}]}]}
+  ];
+  h.run('drawHistoricalSummary(selected)');
+  const summary=h.document.getElementById('past-summary').textContent;
+  assert.match(summary,/fell by ₹30/); assert.match(summary,/8 GB · date unknown/);
+  assert.match(summary,/conflicting evidence/); assert.match(summary,/2026/); assert.match(summary,/Stock uncertain/);
+  h.ctx.selected[1].offer.observed_at=null;
+  h.run('drawHistoricalSummary(selected)');
+  assert.match(h.document.getElementById('past-summary').textContent,/Price change unknown/);
+  h.ctx.selected[1].product_id='another-variant';
+  h.run('drawHistoricalSummary(selected)');
+  assert.match(h.document.getElementById('past-summary').textContent,/identity differs or is unknown/);
+  assert.doesNotMatch(h.document.getElementById('past-summary').textContent,/fell by|rose by/);
+});
+
+test('a later above-target check retains the previous alert in the watch list and panel summary',async()=>{
+  const h=harness(async()=>[{name:'Headphones X1',store:'amazon',target:100,hours:24,active:true,
+    below:false,latest_price:110,checked_at:'2026-11-03',last_alert_price:90,last_alert_at:'2026-11-01'}]);
+  await h.run('loadWatches()');
+  assert.match(h.document.getElementById('watch-alert-count').textContent,/1 watch has alerts/);
+  assert.match(h.document.getElementById('watches-list').textContent,/Latest price alert · ₹90/);
+  assert.match(h.document.getElementById('watches-list').textContent,/₹110/);
+});

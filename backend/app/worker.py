@@ -148,7 +148,18 @@ def main() -> None:
                 except Exception:
                     log.warning('Worker readiness heartbeat failed', exc_info=True)
                 time.sleep(15)
+        def poll_watches():
+            from app.research_history import check_one_watch
+            while True:
+                try:
+                    if check_one_watch():
+                        continue
+                except Exception:
+                    log.exception("Scheduled price check failed")
+                time.sleep(15)
+
         threading.Thread(target=pulse, daemon=True).start()
+        threading.Thread(target=poll_watches, daemon=True).start()
         log.info("Worker %s started", worker.worker_id)
         while True:
             try:

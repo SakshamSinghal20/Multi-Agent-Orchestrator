@@ -247,14 +247,14 @@
   #comparison-options label { display:flex; align-items:center; gap:10px; min-height:44px; margin:0; }
   #comparison-options input { width:20px; height:20px; accent-color:var(--silver); }
   .comparison-scroll { overflow-x:auto; border:1px solid var(--line); border-radius:12px; }
-  #comparison-table { border-collapse:collapse; width:100%; font-size:15px; table-layout:fixed; min-width:680px; }
-  #comparison-table caption { text-align:left; padding:16px; color:var(--dim); }
-  #comparison-table th, #comparison-table td { text-align:left; vertical-align:top; padding:18px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
-  #comparison-table thead th { background:var(--deep); font-weight:600; }
-  #comparison-table th:first-child { width:150px; }
-  #comparison-table p { margin:0 0 10px; }
-  #comparison-table .source-evidence { font-size:14px; }
-  #comparison-table [data-state="conflicting"] { color: var(--silver-soft); }
+  :is(#comparison-table,#past-table) { border-collapse:collapse; width:100%; font-size:15px; table-layout:fixed; min-width:680px; }
+  :is(#comparison-table,#past-table) caption { text-align:left; padding:16px; color:var(--dim); }
+  :is(#comparison-table,#past-table) th, :is(#comparison-table,#past-table) td { text-align:left; vertical-align:top; padding:18px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; }
+  :is(#comparison-table,#past-table) thead th { background:var(--deep); font-weight:600; }
+  :is(#comparison-table,#past-table) th:first-child { width:150px; }
+  :is(#comparison-table,#past-table) p { margin:0 0 10px; }
+  :is(#comparison-table,#past-table) .source-evidence { font-size:14px; }
+  :is(#comparison-table,#past-table) [data-state="conflicting"] { color: var(--silver-soft); }
   #email-body { max-height:none; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
   #email-preview { user-select:text; cursor:auto; }
   #email-preview dl { display:grid; grid-template-columns:max-content 1fr; gap:8px 16px; }
@@ -293,6 +293,13 @@
       <form id="history-form"><label for="history-query">Search past requests</label><input id="history-query" type="search" maxlength="200" placeholder="Product, budget, or request">
       <div class="form-row"><button id="history-search" type="submit">Search history</button></div></form>
       <p id="history-status" class="hint" role="status"></p><p id="history-error" class="error" role="alert"></p><ul id="history-list" class="history-list"></ul>
+      <button id="compare-history" type="button">Compare selected runs</button>
+      <p id="past-status" class="hint" role="status"></p><div id="past-products"></div><div id="past-summary"></div>
+      <div class="comparison-scroll" role="region" aria-label="Historical comparison" tabindex="0" hidden id="past-scroll"><table id="past-table"></table></div>
+    </details>
+    <details id="watch-panel"><summary>Price watches and alerts <span id="watch-alert-count"></span></summary>
+      <button id="reload-watches" type="button">Refresh watches</button>
+      <p id="watches-status" class="hint" role="status"></p><ul class="history-list" id="watches-list"></ul>
     </details>
   </section>
   <section class="hero" data-shot="hero">
@@ -369,6 +376,13 @@
     </section>
 
 
+    <section class="chapter workspace-panel" id="watch-create" hidden>
+      <h2>Watch a listing</h2>
+      <form id="watch-form"><label for="watch-listing">Saved listing</label><select id="watch-listing" required></select>
+      <label for="watch-target">Alert at or below (₹)</label><input id="watch-target" type="number" min="0.01" step="0.01" required>
+      <label for="watch-hours">Hours between checks</label><input id="watch-hours" type="number" min="1" max="168" step="1" value="24" required>
+      <button type="submit">Create price watch</button></form><p id="watch-message" role="status"></p>
+    </section>
     <section id="comparison-section" class="chapter workspace-panel comparison-panel" aria-labelledby="comparison-heading" hidden>
       <h2 id="comparison-heading">Compare candidates</h2>
       <p class="hint">Choose two or three products. Compare saved results and inspect the source excerpts beside each claim. Scroll across the table on smaller screens.</p>
@@ -1029,6 +1043,7 @@ function clearEmailPreview() {
 function resetPart4Run() {
   runEpoch++;
   closeRunStream(); comparisonKey = null; comparisonProducts = []; comparisonSelected = new Set();
+  $("watch-create").hidden=true; $("watch-message").textContent="";
   $("comparison-section").hidden = true; $("comparison-table").replaceChildren();
   emailTarget = null; clearEmailPreview(); $("email-preview").hidden = true;
   $("cancel-error").textContent = ""; $("cancel-status").textContent = "";
@@ -1048,7 +1063,10 @@ async function loadHistory() {
         if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
         event.preventDefault(); history.replaceState(null, "", link.href); watch(run.id);
       });
-      item.append(link, el("span", `${run.status} · ${displayTime(run.created_at, "Start time unavailable")}`, "hint"));
+      const selectLabel=el("label"), selectRun=el("input");
+      selectRun.type="checkbox"; selectRun.value=run.id;
+      selectLabel.append(selectRun,document.createTextNode(" Compare this run"));
+      item.append(selectLabel,link, el("span", `${run.status} · ${displayTime(run.created_at, "Start time unavailable")}`, "hint"));
       $("history-list").append(item);
     }
     $("history-status").textContent = runs.length ? `${runs.length} saved run${runs.length === 1 ? "" : "s"}` : "No matching runs. Start a request or change your search.";
@@ -1148,6 +1166,11 @@ function renderComparison(plan) {
   const key=JSON.stringify([runId,plan?.steps?.map(step=>[step.tool,step.status,step.result])]);
   if (comparisonKey === key) return;
   const first=comparisonKey === null; comparisonKey=key; comparisonProducts=comparisonData(plan);
+  const listings=comparisonProducts.map(product=>product.offer).filter(offer=>offer?.name && offer.store && isWeb(offer.url));
+  const listingSelect=$("watch-listing"), previous=listingSelect.value;
+  listingSelect.replaceChildren(...listings.map(offer=>new Option(offer.name+" · "+offer.store, JSON.stringify([offer.name,offer.url]))));
+  if(listings.some(offer=>JSON.stringify([offer.name,offer.url])===previous))listingSelect.value=previous;
+  $("watch-create").hidden=!listings.length;
   comparisonSelected=new Set([...comparisonSelected].filter(key=>comparisonProducts.some(product=>product.key===key)));
   if (first || !comparisonSelected.size) comparisonProducts.slice(0,3).forEach(product=>comparisonSelected.add(product.key));
   $("comparison-section").hidden=comparisonProducts.length < 2;
@@ -1168,12 +1191,15 @@ function renderComparisonTable() {
   $("comparison-options").querySelectorAll("input").forEach(input=>{input.disabled=!input.checked && comparisonSelected.size>=3;});
   $("comparison-status").textContent=selected.length < 2 ? "Select at least two products to compare." : `${selected.length} products selected. Prices reflect saved observations and may change.`;
   $("comparison-scroll").hidden=selected.length < 2;
-  const table=$("comparison-table"); table.replaceChildren();
+  drawProductTable($("comparison-table"),selected);
+}
+function drawProductTable(table,selected) {
+  table.replaceChildren();
   if(selected.length < 2) return;
   table.append(el("caption","Saved product evidence"));
   const head=el("thead"), titles=el("tr"), first=el("th","Compare"); first.scope="col"; titles.append(first);
   for(const product of selected) {
-    const th=el("th",product.name); th.scope="col";
+    const th=el("th",product.name); th.scope="col"; if(product.runLabel)th.append(el("p",product.runLabel,"hint"));
     if(selected.filter(item=>item.name===product.name).length>1)th.append(el("p",product.product_id || "Identity unavailable","hint"));
     titles.append(th);
   } head.append(titles); table.append(head);
@@ -1209,6 +1235,8 @@ function showSignedOut() {
   accountEpoch++; historyEpoch++; activePoll=null; closeRunStream(); clearTimeout(timer); runId=null; currentRun=null;
   resetPart4Run(); resetConversation(); resetProfile(); $("run").hidden=true; $("hud").hidden=true;
   $("run-goal").textContent=""; $("events").replaceChildren(); $("plan-steps").replaceChildren(); $("report-rest").replaceChildren();
+  $("past-summary").replaceChildren(); $("past-products").replaceChildren(); $("past-table").replaceChildren(); $("past-scroll").hidden=true;
+  $("watch-alert-count").textContent=""; $("watches-list").replaceChildren(); $("watches-status").textContent=""; $("past-status").textContent="";
   $("history-list").replaceChildren(); $("history-section").hidden=true;
   $("profile-panel").hidden=true; $("goal-form").hidden=true;
   $("login-form").hidden=false; $("logout-button").hidden=true;
@@ -1221,7 +1249,7 @@ async function loadAccount() {
     $("login-form").hidden=true; $("logout-button").hidden=account.mode!=="accounts";
     $("account-status").textContent=account.mode==="accounts"?`Signed in as ${account.username}`:"Local workspace";
     $("history-section").hidden=false; $("profile-panel").hidden=false; $("goal-form").hidden=false;
-    loadProfile(); loadHistory();
+    loadProfile(); loadHistory(); loadWatches();
     const initial=new URLSearchParams(location.search).get("run"); if(initial)watch(initial);
   } catch(err) {
     if(epoch!==accountEpoch)return;
@@ -1240,6 +1268,110 @@ async function logoutAccount() {
   catch(err) {$("account-error").textContent=err.message;}
   finally {$("logout-button").disabled=false;}
 }
+function drawHistoricalSummary(products) {
+  const summary=$("past-summary");
+  summary.replaceChildren(el("h3","Saved price and specification differences"));
+  for(let i=0;i<products.length;i++){
+    const product=products[i];
+    for(const other of products.slice(i+1)){
+      const pair=el("section");
+      pair.append(el("h4",product.runLabel+" / "+other.runLabel));
+      summary.append(pair);
+      if(!product.product_id || product.product_id!==other.product_id){
+        pair.append(el("p","Product identity differs or is unknown. These selections can be compared side by side."));
+        continue;
+      }
+      const offers=[product.offer,other.offer];
+      const dated=offers.every(o=>Number.isFinite(o?.price_inr) && Number.isFinite(Date.parse(o.observed_at)));
+      if(dated && Date.parse(offers[0].observed_at)!==Date.parse(offers[1].observed_at)){
+        offers.sort((a,b)=>Date.parse(a.observed_at)-Date.parse(b.observed_at));
+        const [early,late]=offers, delta=late.price_inr-early.price_inr;
+        const movement=delta===0?"was unchanged":(delta>0?"rose by ":"fell by ")+rupees(Math.abs(delta));
+        pair.append(el("p","Lowest saved price "+movement+". "+offers.map(o=>rupees(o.price_inr)+" on "+(o.store||"unknown retailer")+" · "+displayTime(o.observed_at,"date unknown")).join(" → ")));
+      }else{
+        pair.append(el("p","Price change unknown. "+offers.map(o=>(Number.isFinite(o?.price_inr)?rupees(o.price_inr):"Price unknown")+" · "+displayTime(o?.observed_at,"date unknown")).join(" / ")));
+      }
+      const criteria=new Set([...product.specs,...other.specs].map(spec=>spec.criterion));
+      let differences=0;
+      for(const criterion of criteria){
+        const specs=[product,other].map(p=>p.specs.find(s=>s.criterion===criterion));
+        const supported=specs.every(s=>s?.status==="supported" && s.value);
+        if(supported && specs[0].value===specs[1].value)continue;
+        differences++;
+        const descriptions=specs.map(s=>{
+          const dates=[...new Set((s?.evidence||[]).map(e=>displayTime(e.retrieved_at,"date unknown")))];
+          return (s?.status==="supported"?s.value:s?.status==="conflicting"?"conflicting evidence":"unknown")+" · "+(dates.join(", ")||"date unknown");
+        });
+        pair.append(el("p",criterion+" — "+descriptions.join(" / ")));
+      }
+      if(!differences)pair.append(el("p",criteria.size?"Saved specification values agree.":"Specification differences unknown."));
+    }
+    const cautions=[...(product.runCaveats||[]), ...product.specs.filter(s=>s.status!=="supported").map(s=>s.criterion+" evidence "+(s.status||"unknown"))];
+    const section=el("section");
+    section.append(el("h4","Caveats · "+product.runLabel));
+    if(!cautions.length)section.append(el("p","No caveats recorded."));
+    for(const caution of new Set(cautions))section.append(el("p",caution));
+    summary.append(section);
+  }
+}
+$("compare-history").addEventListener("click",async()=>{
+  const ids=[...$("history-list").querySelectorAll("input:checked")].map(input=>input.value);
+  $("past-summary").replaceChildren(); $("past-products").replaceChildren(); $("past-scroll").hidden=true;
+  if(ids.length<2 || ids.length>3){$("past-status").textContent="Select two or three runs.";return;}
+  try {
+    const runs=await api("/research/comparison?"+new URLSearchParams(ids.map(id=>["run_id",id])));
+    const selected=[], choices=runs.map(run=>comparisonData(run));
+    const refresh=()=>{
+      const products=selected.map((select,i)=>({...choices[i][Number(select.value)],runCaveats:runs[i].steps.find(step=>step.tool==="agent.decision")?.result?.caveats||[],runLabel:runs[i].goal+" · "+displayTime(runs[i].created_at,"")}));
+      drawHistoricalSummary(products); drawProductTable($("past-table"),products); $("past-scroll").hidden=false;
+    };
+    if(choices.some(products=>!products.length)){ $("past-status").textContent="A selected run has no saved product evidence.";return; }
+    for(const [i,run] of runs.entries()){
+      const label=el("label",run.goal+" · "+displayTime(run.created_at,"")), select=el("select");
+      choices[i].forEach((item,index)=>select.append(new Option(item.name,index)));
+      select.addEventListener("change",refresh); label.append(select); $("past-products").append(label); selected.push(select);
+    }
+    $("past-status").textContent="Choose one product from each run.";refresh();
+  }catch(err){if(!err.staleSession)$("past-status").textContent=err.message;}
+});
+$("watch-form").addEventListener("submit",async event=>{
+  event.preventDefault(); const id=runId, [name,url]=JSON.parse($("watch-listing").value);
+  const button=event.currentTarget.querySelector("button"); button.disabled=true;
+  try {
+    await api("/price-watches",{method:"POST",body:JSON.stringify({run_id:id,name,url,target:Number($("watch-target").value),hours:Number($("watch-hours").value)})});
+    if(id===runId)$("watch-message").textContent="Watch created. Checks and alerts appear under Price watches and alerts.";
+    if($("watch-panel").open)loadWatches();
+  } catch(err){if(!err.staleSession && id===runId)$("watch-message").textContent=err.message;}
+  finally{button.disabled=false;}
+});
+async function loadWatches(){
+  try{
+    const watches=await api("/price-watches"); $("watches-list").replaceChildren();
+    $("watches-status").textContent=watches.length?"":"No saved price watches.";
+    const alerts=watches.filter(w=>w.last_alert_at).length;
+    $("watch-alert-count").textContent=alerts?" · "+alerts+(alerts===1?" watch has alerts":" watches have alerts"):"";
+    for(const w of watches){
+      const item=el("li"), history=el("div"), show=el("button","Check history");
+      item.append(el("strong",w.name),el("p",w.store+" · Target "+rupees(w.target)+" · Every "+w.hours+" hours"));
+      item.append(el("p",w.active?"Next check "+displayTime(w.next_check,"unavailable"):"Stopped"));
+      if(w.last_alert_at)item.append(el("p","Latest price alert · "+rupees(w.last_alert_price)+" · "+displayTime(w.last_alert_at,"date unknown")));
+      if(w.checked_at)item.append(el("p",(w.below?"Target reached · ":"")+(w.latest_price!=null?rupees(w.latest_price):w.outcome)));
+      show.onclick=async()=>{
+        try{const rows=await api("/price-watches/"+w.id+"/history");history.replaceChildren();
+          if(!rows.length)history.textContent="Waiting for the first check.";
+          for(const row of rows)history.append(el("p",displayTime(row.checked_at,"")+" · "+(row.price!=null?rupees(row.price):row.outcome)+(row.alerted?" · Price alert":"")));
+        }catch(err){if(!err.staleSession)history.textContent=err.message;}
+      }; item.append(show,history);
+      if(w.active){const stop=el("button","Stop watch");stop.onclick=async()=>{
+        try{await api("/price-watches/"+w.id+"/stop",{method:"POST"});await loadWatches();}
+        catch(err){if(!err.staleSession)$("watches-status").textContent=err.message;}
+      }; item.append(stop);}
+      $("watches-list").append(item);
+    }
+  }catch(err){if(!err.staleSession)$("watches-status").textContent=err.message;}
+}
+$("reload-watches").addEventListener("click",loadWatches);
+$("watch-panel").addEventListener("toggle",()=>{if($("watch-panel").open)loadWatches();});
 $("history-form").addEventListener("submit",event=>{event.preventDefault();loadHistory();});
 $("cancel-run").addEventListener("click",cancelRun);
 $("email-preview-reload").addEventListener("click",refreshEmailPreview);
