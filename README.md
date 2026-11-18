@@ -1,6 +1,6 @@
 # Multi-Agent Task Orchestrator
 
-**The assistant workspace** (`/`): signed-out visitors first see a landing page with a demo that plays by itself (a request is typed, then the agent it would go to lights up, over a slowly moving wave), then sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Four agents, plus Deep mode:
+**The assistant workspace** (`/`): signed-out visitors first see a landing page with a demo that plays by itself (a request is typed, then the agent it would go to lights up, over a slowly moving wave), then sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Five agents, plus Deep mode:
 
 - **Chat** answers from the model's own knowledge: explanations, writing, advice.
 - **Search** answers from the web with numbered citations. It searches SearXNG (one or two queries; follow-ups are rewritten so "and its price?" searches the right thing), reads the top three pages, and cites each fact as [1], [2]… linked to its source. The sources are listed under the reply and saved with it.
@@ -39,6 +39,17 @@ Local and free only: Postgres, SearXNG for web search, and an LLM through Ollama
 | `notify.email` | last step, after your approval | — | — | emails you the recommendation |
 
 A run takes 15–25 minutes on a local 9b model: the agents read about 30 pages and make about 25 LLM calls.
+
+## Project workspaces and research tools
+
+- **Projects** in the chat sidebar group conversations under one account. Project chats share instructions, uploaded PDFs, workspace files, and recent research context. Personal chats keep their own files.
+- **Spreadsheet analyst** in the chat header imports a UTF-8 CSV or one named XLSX worksheet. The first worksheet is the default. Preview the rows, ask a question, or choose count, median, mean, sum, minimum, or maximum with an optional grouping column. Download the complete grouped CSV or a PNG of the leading groups. The **Data** chat agent can answer questions about the same tables. Imports support up to 2 MB, 10,000 data rows, 100 columns, and 200,000 characters of normalized CSV per worksheet. Numeric calculations skip nonnumeric cells and report their count.
+- **Request changes** on an unconfirmed Deep plan submits instructions for replanning. Inspect the new steps before confirming. Execution and email approval use the existing worker and approval controls.
+- **Edit as document** on an assistant reply opens a versioned copy. Select a section or passage, propose a rewrite or edit manually, inspect the difference, and accept or reject it. Accepted text can be exported as Markdown or PDF.
+- **Price watches and alerts** on the research page schedules checks of a saved retailer listing. The worker records observations and in-app threshold alerts. A missing listing is recorded as unavailable. The worker must be running for scheduled checks.
+- **Compare saved runs** on the research page compares product evidence from two or three runs. Price changes require matching product identity and dated observations. Differences and missing evidence remain visible.
+
+Existing installations need the updated Python dependencies, the web build, and Alembic migrations through `0021`. Restart the API and worker after upgrading.
 
 ## Layout
 
