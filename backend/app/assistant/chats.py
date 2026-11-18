@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from app.assistant import deep_agent, documents, registry
+from app.assistant import deep_agent, documents, registry, reports
 from app.assistant.base import Event, ReplyError, recent
 from app.assistant.workspace import Workspace
 from app.auth import current_owner, enforce_message_limit
@@ -53,7 +53,7 @@ def chat_out(chat):
 def message_out(message):
     return {"id": str(message.id), "role": message.role, "content": message.content, "agent": message.agent,
             "model": message.model, "status": message.status, "sources": message.sources,
-            "activity": message.activity, "run_id": str(message.run_id) if message.run_id else None,
+            "activity": message.activity, "run_id": str(message.run_id) if message.run_id else None, "report": message.report,
             "created_at": message.created_at.isoformat()}
 
 
@@ -108,6 +108,7 @@ def delete_chat(chat_id: uuid.UUID):
         db.commit()
     Workspace(chat_id).delete()
     documents.remove_all(chat_id)
+    reports.remove_all(chat_id)
     return Response(status_code=204)
 
 

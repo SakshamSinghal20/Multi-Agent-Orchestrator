@@ -22,6 +22,7 @@ export type Message = {
   sources: Source[] | null;
   activity: Step[] | null;
   run_id: string | null;  // a Deep mode run; its answer replaces the content when it ends
+  report: { title: string; pages: number } | null;  // a Deep mode answer that came with a PDF report
   created_at: string;
 };
 export type ChatDetail = ChatSummary & { messages: Message[] };
@@ -66,6 +67,11 @@ export function attachDocument(chatId: string, file: File) {
   const form = new FormData();
   form.append("file", file);
   return api<DocumentInfo>(`/chats/${chatId}/documents`, { method: "POST", body: form });
+}
+
+/** A reply printed as a PDF report: shown in the browser, or saved when `download`. */
+export function replyPdfUrl(chatId: string, messageId: string, download = false) {
+  return `/api/v1/chats/${chatId}/messages/${messageId}/pdf${download ? "?download=true" : ""}`;
 }
 
 /** A workspace file's API path, each segment encoded. */

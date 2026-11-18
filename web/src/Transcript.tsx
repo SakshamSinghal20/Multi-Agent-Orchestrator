@@ -1,6 +1,6 @@
 // The conversation: its messages, the reply streaming in, and what each reply carries (sources, the Code agent's steps).
 import { useLayoutEffect, useRef } from "react";
-import { Message, Source, Step } from "./api";
+import { Message, Source, Step, replyPdfUrl } from "./api";
 import Markdown, { citedNumbers } from "./Markdown";
 import { AgentMark } from "./marks";
 import RunCard from "./RunCard";
@@ -16,9 +16,9 @@ const SUGGESTIONS = [
   "Compare SQL and NoSQL databases for a small web app",
 ];
 
-export default function Transcript({ messages, live, errors, onPick, onRunFinished }: {
-  messages: Message[]; live: Live | null; errors: Record<string, string>; onPick: (text: string) => void;
-  onRunFinished: () => void;
+export default function Transcript({ chatId, messages, live, errors, onPick, onRunFinished }: {
+  chatId: string | null; messages: Message[]; live: Live | null; errors: Record<string, string>;
+  onPick: (text: string) => void; onRunFinished: () => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -47,7 +47,7 @@ export default function Transcript({ messages, live, errors, onPick, onRunFinish
       <div className="column">
         {messages.map((m) => m.role === "user"
           ? <UserTurn key={m.id} text={m.content} />
-          : <AssistantTurn key={m.id} message={m} error={errors[m.id]} onRunFinished={onRunFinished} />)}
+          : <AssistantTurn key={m.id} chatId={chatId} message={m} error={errors[m.id]} onRunFinished={onRunFinished} />)}
         {live?.question && <UserTurn text={live.question} />}
         {live && <AssistantTurn live={live} />}
       </div>
@@ -59,8 +59,8 @@ function UserTurn({ text }: { text: string }) {
   return <div className="turn user"><p>{text}</p></div>;
 }
 
-function AssistantTurn({ message, live, error, onRunFinished }: {
-  message?: Message; live?: Live; error?: string; onRunFinished?: () => void;
+function AssistantTurn({ chatId, message, live, error, onRunFinished }: {
+  chatId?: string | null; message?: Message; live?: Live; error?: string; onRunFinished?: () => void;
 }) {
   const agent = message?.agent ?? live?.agent ?? null;
   const text = message?.content ?? live?.text ?? "";
@@ -82,6 +82,15 @@ function AssistantTurn({ message, live, error, onRunFinished }: {
         ? <Markdown text={text} sources={sources} />
         : live && <p className="thinking"><span /><span /><span /> {live.status ?? "Thinking"}</p>}
       {sources.length > 0 && <Sources sources={sources} text={text} live={!!live} />}
+      {chatId && message?.report && <ReportCard chatId={chatId} messageId={message.id} report={message.report} />}
+      {chatId && message && printable(message) && !message.report && (
+        <div className="turn-actions">
+          <a href={replyPdfUrl(chatId, message.id, true)} download>
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0L5 7m3 3 3-3M3 12.5h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" /></svg>
+            Save as PDF
+          </a>
+        </div>
+      )}
       {message?.status === "partial" && !message.run_id && <p className="turn-note">{error ?? "Stopped before the reply finished."}</p>}
       {message?.status === "failed" && !message.run_id && <p className="turn-note failed">{error ?? "This reply failed. Send the message again."}</p>}
     </article>
@@ -148,5 +157,33 @@ function Activity({ steps }: { steps: Step[] }) {
         );
       })}
     </ol>
+  );
+}
+
+/** A finished reply with something to print (not one still running, and not the stand-in for a stopped reply). */
+function printable(message: Message) {
+  return (message.status === "complete" || message.status === "partial") && message.content.trim() !== ""
+    && !message.id.startsWith("stopped-");
+}
+
+/** The PDF report a Deep mode answer came with. */
+function ReportCard({ chatId, messageId, report }: {
+  chatId: string; messageId: string; report: { title: string; pages: number };
+}) {
+  return (
+    <div className="report-card">
+      <svg width="28" height="34" viewBox="0 0 28 34" aria-hidden="true">
+        <path d="M2 1h16l8 8v24H2z" fill="var(--surface)" stroke="var(--line)" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d="M18 1v8h8" fill="none" stroke="var(--line)" strokeWidth="1.5" strokeLinejoin="round" />
+        <rect x="5" y="20" width="18" height="8" rx="2" fill="var(--accent)" />
+        <text x="14" y="26.4" textAnchor="middle" fontSize="6" fontWeight="700" fill="var(--accent-ink)" fontFamily="sans-serif">PDF</text>
+      </svg>
+      <div className="report-text">
+        <span className="report-title">{report.title}</span>
+        <span className="report-meta">PDF report, {report.pages} {report.pages === 1 ? "page" : "pages"}</span>
+      </div>
+      <a className="report-action" href={replyPdfUrl(chatId, messageId)} target="_blank" rel="noopener noreferrer">Open</a>
+      <a className="report-action primary" href={replyPdfUrl(chatId, messageId, true)} download>Download</a>
+    </div>
   );
 }

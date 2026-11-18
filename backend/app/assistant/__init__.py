@@ -13,6 +13,7 @@ reply streams back as Server-Sent Events, and the reply is saved with its source
     skills.py         the agents above as steps a Deep mode plan can use, plus the final write-up
     workspace.py      the code agent's files and the Docker sandbox that runs commands
     documents.py      the docs agent's PDFs: reading, splitting, embedding and searching them
+    reports.py        any reply printed as a PDF report ("Save as PDF", and Deep mode's PDF step)
     chats.py          HTTP: conversations, messages and the streamed reply
     files.py          HTTP: the code agent's workspace files and the attached documents
 

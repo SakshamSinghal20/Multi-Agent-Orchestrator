@@ -1,18 +1,19 @@
-"""HTTP routes for a chat's files: the Code agent's workspace (list, read, download as a zip) and the documents
-attached for the Docs agent (attach, list, open, remove)."""
+"""HTTP routes for a chat's files: the Code agent's workspace (list, read, download as a zip), the documents
+attached for the Docs agent (attach, list, open, remove), and any reply as a PDF report."""
 import io
 import re
 import uuid
 import zipfile
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from sqlalchemy import select
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
-from app.assistant import documents
+from app.assistant import documents, reports
 from app.assistant.chats import owned
 from app.assistant.workspace import Workspace
-from app.db import SessionLocal
+from app.db import ChatMessage, SessionLocal
 
 router = APIRouter(prefix="/api/v1")
 
@@ -114,3 +115,25 @@ def remove_document(chat_id: uuid.UUID, document_id: uuid.UUID):
     if not documents.remove(chat_id, document_id):
         raise HTTPException(404, "Document not found")
     return Response(status_code=204)
+
+
+# --- a reply as a PDF ---
+
+@router.get("/chats/{chat_id}/messages/{message_id}/pdf")
+def reply_pdf(chat_id: uuid.UUID, message_id: uuid.UUID, download: bool = False):
+    """A finished reply printed as a PDF report, shown in the browser or (download=true) saved. Its title is the
+    Deep mode report's, else the question it answers."""
+    with SessionLocal() as db:
+        owned(db, chat_id)
+        message = db.scalar(select(ChatMessage).where(ChatMessage.id == message_id, ChatMessage.chat_id == chat_id,
+                                                      ChatMessage.role == "assistant"))
+        if message is None or message.status == "running" or not message.content.strip():
+            raise HTTPException(404, "There's no finished reply to print")
+        question = db.scalar(select(ChatMessage.content).where(
+            ChatMessage.chat_id == chat_id, ChatMessage.role == "user", ChatMessage.created_at <= message.created_at)
+            .order_by(ChatMessage.created_at.desc()).limit(1)) or ""
+    title = (message.report or {}).get("title") or " ".join(question.split())[:90] or "Report"
+    target = reports.pdf_for(chat_id, message.id, title, message.content, message.sources or [])
+    return FileResponse(target, media_type="application/pdf", filename=reports.filename(title),
+                        content_disposition_type="attachment" if download else "inline",
+                        headers={"X-Content-Type-Options": "nosniff"})

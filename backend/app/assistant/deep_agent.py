@@ -60,6 +60,14 @@ def shopping_answer(decision: dict) -> str:
     return "\n\n".join(parts)
 
 
+def report_of(db, run: Run) -> dict | None:
+    """{title, pages} of the run's PDF report, if it made one."""
+    step = db.scalar(select(Step).join(Plan, Step.plan_id == Plan.id)
+                     .where(Plan.run_id == run.id, Plan.version == run.plan_version, Step.tool == "assistant.pdf",
+                            Step.status == "COMPLETED"))
+    return {"title": step.result["title"], "pages": step.result["pages"]} if step and step.result else None
+
+
 def outcome(db, run: Run) -> tuple[str, list | None, str]:
     """(answer, sources, message status) for a finished run."""
     if run.status == RunStatus.COMPLETED:
@@ -90,6 +98,7 @@ def deliver(db, run: Run):
         if message is None or message.status != "running":
             return
         message.content, message.sources, message.status = outcome(db, run)
+        message.report = report_of(db, run) if run.status == RunStatus.COMPLETED else None
     except Exception:
         log.exception("couldn't write run %s's outcome into its chat", run.id)
 

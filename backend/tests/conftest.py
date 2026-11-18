@@ -18,6 +18,7 @@ os.environ["AUTH_MODE"] = "local"
 # The Code agent's workspaces go to a throwaway folder, never the dev data/ folder.
 os.environ["WORKSPACES_DIR"] = tempfile.mkdtemp(prefix="workspaces-")
 os.environ["DOCUMENTS_DIR"] = tempfile.mkdtemp(prefix="documents-")
+os.environ["REPORTS_DIR"] = tempfile.mkdtemp(prefix="reports-")
 
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402

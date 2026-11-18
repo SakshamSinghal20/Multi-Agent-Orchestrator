@@ -10,6 +10,7 @@ const POLL_MS = 2000;
 
 const TOOLS: Record<string, string> = {
   "assistant.search": "Search", "assistant.docs": "Docs", "assistant.code": "Code", "assistant.write": "Write",
+  "assistant.pdf": "PDF",
   "agent.research": "Research", "agent.price": "Prices", "agent.specs": "Specs", "agent.review": "Reviews",
   "agent.critic": "Critic", "agent.decision": "Decision", "notify.email": "Email",
 };

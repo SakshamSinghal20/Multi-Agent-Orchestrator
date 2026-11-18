@@ -163,7 +163,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         if (started && active.current) {
           setMessages((list) => [...list, { id: `stopped-${Date.now()}`, role: "assistant", content: liveText.current,
             agent: null, model: null, status: liveText.current ? "partial" : "failed", sources: liveSources.current,
-            activity: liveActivity.current, run_id: null, created_at: "" }]);
+            activity: liveActivity.current, run_id: null, report: null, created_at: "" }]);
         }
       } else {
         if (!started) setDraft(text);  // nothing was saved, so the question goes back into the box
@@ -204,7 +204,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
             </button>
           )}
         </header>
-        <Transcript messages={messages} live={live} errors={errors} onPick={send} onRunFinished={reloadMessages} />
+        <Transcript chatId={activeId} messages={messages} live={live} errors={errors} onPick={send} onRunFinished={reloadMessages} />
         <div className="composer-wrap">
           {notice && <p className="notice" role="alert">{notice}</p>}
           <Attachments documents={documents} uploading={uploading} onRemove={removeDocument} />

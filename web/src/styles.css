@@ -445,3 +445,25 @@ button { cursor: pointer; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .run-pulse, .run-step.running .run-step-mark { animation: none; } }
+
+/* --- replies as PDFs: "Save as PDF" under a reply, and the report card a Deep mode answer comes with --- */
+.turn-actions { margin-top: 8px; display: flex; gap: 12px; }
+.turn-actions a {
+  display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12.5px; text-decoration: none;
+  border-radius: 6px; padding: 2px 4px; margin-left: -4px;
+}
+.turn-actions a:hover { color: var(--accent); background: var(--accent-soft); }
+.report-card {
+  display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 12px 14px; max-width: 30rem;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface);
+}
+.report-card svg { flex: none; }
+.report-text { display: grid; min-width: 0; flex: 1; }
+.report-title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-meta { color: var(--muted); font-size: 12.5px; }
+.report-action {
+  flex: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 11px; color: var(--ink);
+  text-decoration: none; font-size: 13px; font-weight: 500;
+}
+.report-action:hover { border-color: var(--accent); }
+.report-action.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }

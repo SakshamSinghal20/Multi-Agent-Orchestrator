@@ -1,8 +1,9 @@
 """The assistant's agents as steps the planner can use in Deep mode, next to the shopping team (tools.py).
 
 A skill runs the same agent the chat uses (search_agent, document_agent, code_agent) and keeps what it said as the
-step's result. `assistant.write` comes last: it reads every step before it and writes the answer posted in the chat,
-renumbering the steps' citations into one list so [n] in the answer points at the right source.
+step's result. `assistant.write` reads every step before it and writes the answer posted in the chat, renumbering the steps'
+citations into one list so [n] in the answer points at the right source. `assistant.pdf`, when the goal asks for one,
+prints that answer (or a shopping decision) as a PDF report that comes with the answer in the chat.
 """
 import json
 import re
@@ -11,10 +12,11 @@ import uuid
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
-from app.assistant import code_agent, document_agent, documents, search_agent
+from app.assistant import code_agent, deep_agent, document_agent, documents, reports, search_agent
 from app.assistant.base import Event, ReplyError, today
-from app.db import Run, SessionLocal
+from app.db import ChatMessage, Run, SessionLocal
 from app.llm import RateLimited, prompt, stream_chain
 from app.tooling import Call, NonRetryableToolError, Tool
 
@@ -35,6 +37,16 @@ class Task(BaseModel):
 class WriteArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     instructions: str = Field(default="", max_length=1000)  # what the answer should look like, if the goal says
+
+
+class PdfArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=3, max_length=120)  # the report's title, from the goal
+
+
+class PdfResult(BaseModel):
+    title: str
+    pages: int
 
 
 class Source(BaseModel):
@@ -142,6 +154,22 @@ def write(args: WriteArgs, call: Call) -> Answer:
     return Answer(answer=answer, sources=sources)
 
 
+def pdf(args: PdfArgs, call: Call) -> PdfResult:
+    """Prints the final answer as a PDF and keeps it for the run's chat message, so opening it is instant."""
+    if written := call.input.get("assistant.write"):
+        answer, sources = written["answer"], written.get("sources") or []
+    elif decision := call.input.get("agent.decision"):
+        answer, sources = deep_agent.shopping_answer(decision), []
+    else:
+        raise NonRetryableToolError("The PDF step needs the write-up (or a shopping decision) before it")
+    data = reports.render(args.title, answer, sources)
+    with SessionLocal() as db:
+        message = db.scalar(select(ChatMessage).where(ChatMessage.run_id == call.run_id))
+    if message is not None:
+        reports.keep(message.chat_id, message.id, data)
+    return PdfResult(title=args.title, pages=reports.page_count(data))
+
+
 SKILLS: dict[str, Tool] = {tool.name: tool for tool in [
     Tool("assistant.search",
          "Web research: searches the web for one specific question and answers it with numbered sources. Use one step "
@@ -154,6 +182,10 @@ SKILLS: dict[str, Tool] = {tool.name: tool for tool in [
     Tool("assistant.write",
          "Writes the final answer for the user from what the earlier steps found, citing their sources. Always the last "
          "step of a non-shopping plan, depending on every step whose findings it uses.", WriteArgs, Answer, write),
+    Tool("assistant.pdf",
+         "Prints the final answer as a PDF report the user can download. Only when the goal asks for a PDF, a report "
+         "or a document; then it comes right after `assistant.write` (or `agent.decision` for a shopping goal), "
+         "depending on it.", PdfArgs, PdfResult, pdf),
 ]}
 
 
