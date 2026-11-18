@@ -11,7 +11,8 @@ export type DocumentInfo = { id: string; filename: string; pages: number; size: 
 export type Step = { tool: string; target: string; ok: boolean; detail: string; exit?: number };
 export type FileEntry = { path: string; size: number };
 export type FileContent = FileEntry & { content: string | null };
-export type ChatSummary = { id: string; title: string; created_at: string; updated_at: string };
+export type Project = { id: string; name: string; instructions: string };
+export type ChatSummary = { project_id?: string | null; id: string; title: string; created_at: string; updated_at: string };
 export type Message = {
   id: string;
   role: "user" | "assistant";

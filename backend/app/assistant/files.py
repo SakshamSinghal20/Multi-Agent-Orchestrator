@@ -21,17 +21,19 @@ router = APIRouter(prefix="/api/v1")
 @router.get("/chats/{chat_id}/files")
 def list_files(chat_id: uuid.UUID):
     with SessionLocal() as db:
-        owned(db, chat_id)
-    return Workspace(chat_id).files()
+        chat = owned(db, chat_id)
+        key = chat.project_id or chat.id
+    return Workspace(key).files()
 
 
 @router.get("/chats/{chat_id}/files/{path:path}")
 def read_file(chat_id: uuid.UUID, path: str):
     """A file's text, or `content: null` for a binary file."""
     with SessionLocal() as db:
-        owned(db, chat_id)
+        chat = owned(db, chat_id)
+        key = chat.project_id or chat.id
     try:
-        data = Workspace(chat_id).read(path)
+        data = Workspace(key).read(path)
     except (ValueError, FileNotFoundError):
         raise HTTPException(404, "File not found")
     try:
@@ -44,8 +46,10 @@ def read_file(chat_id: uuid.UUID, path: str):
 @router.get("/chats/{chat_id}/workspace.zip")
 def download_workspace(chat_id: uuid.UUID):
     with SessionLocal() as db:
-        title = owned(db, chat_id).title
-    workspace = Workspace(chat_id)
+        chat = owned(db, chat_id)
+        title = chat.title
+        key = chat.project_id or chat.id
+    workspace = Workspace(key)
     files = workspace.files()
     if not files:
         raise HTTPException(404, "The workspace is empty")

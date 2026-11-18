@@ -147,9 +147,18 @@ class ChatTurn(Base):
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 
+class Project(Base):
+    __tablename__ = "projects"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
+    owner: Mapped[str] = mapped_column(Text)
+    name: Mapped[str] = mapped_column(Text)
+    instructions: Mapped[str] = mapped_column(Text, server_default="")
+
+
 class Chat(Base):
     """An assistant conversation. Separate from ChatTurn, which is a follow-up question about one research run."""
     __tablename__ = "chats"
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id"))
     __mapper_args__ = {"eager_defaults": True}
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
     owner: Mapped[str] = mapped_column(Text)
@@ -178,9 +187,10 @@ class ChatMessage(Base):
 class Document(Base):
     """A PDF attached to a chat. The file itself is kept on disk (DOCUMENTS_DIR); its text is in document_chunks."""
     __tablename__ = "documents"
+    project_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("projects.id"))
     __mapper_args__ = {"eager_defaults": True}
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=func.gen_random_uuid())
-    chat_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
+    chat_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("chats.id", ondelete="CASCADE"))
     filename: Mapped[str] = mapped_column(Text)
     pages: Mapped[int] = mapped_column(Integer)
     size: Mapped[int] = mapped_column(Integer)  # bytes

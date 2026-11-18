@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.assistant import pdf_text
-from app.db import Document, DocumentChunk, SessionLocal
+from app.db import Chat, Document, DocumentChunk, SessionLocal
 
 log = logging.getLogger(__name__)
 DATA = Path(__file__).resolve().parents[3] / "data"
@@ -87,12 +87,17 @@ def embed_query(text: str) -> list[float]:
 # --- storing and searching ---
 
 def pdf_path(document: Document) -> Path:
-    return DOCUMENTS / str(document.chat_id) / f"{document.id}.pdf"
+    return DOCUMENTS / str(document.project_id or document.chat_id) / f"{document.id}.pdf"
+
+
+def scope(db, chat_id):
+    project_id = db.scalar(select(Chat.project_id).where(Chat.id == chat_id))
+    return Document.project_id == project_id if project_id else Document.chat_id == chat_id
 
 
 def existing(chat_id: uuid.UUID, fingerprint: str) -> Document | None:
     with SessionLocal() as db:
-        return db.scalar(select(Document).where(Document.chat_id == chat_id, Document.sha256 == fingerprint))
+        return db.scalar(select(Document).where(scope(db, chat_id), Document.sha256 == fingerprint))
 
 
 def add(chat_id: uuid.UUID, filename: str, data: bytes) -> tuple[Document, bool]:
@@ -107,11 +112,12 @@ def add(chat_id: uuid.UUID, filename: str, data: bytes) -> tuple[Document, bool]
     passages = split(pages)
     vectors = embed([text for _, text in passages])
     with SessionLocal() as db:
-        count = db.scalar(select(func.count()).select_from(Document).where(Document.chat_id == chat_id)) or 0
+        count = db.scalar(select(func.count()).select_from(Document).where(scope(db, chat_id))) or 0
         if count >= MAX_DOCUMENTS:
             raise DocumentError(f"A chat can hold {MAX_DOCUMENTS} documents. Remove one to attach another.")
         name = re.sub(r"[\x00-\x1f/\\]", "", filename).strip()[:200] or "document.pdf"
-        document = Document(chat_id=chat_id, filename=name, pages=page_count, size=len(data), sha256=fingerprint)
+        project_id = db.scalar(select(Chat.project_id).where(Chat.id == chat_id))
+        document = Document(project_id=project_id, chat_id=None if project_id else chat_id, filename=name, pages=page_count, size=len(data), sha256=fingerprint)
         db.add(document)
         try:
             db.flush()
@@ -130,7 +136,7 @@ def add(chat_id: uuid.UUID, filename: str, data: bytes) -> tuple[Document, bool]
 
 def listed(chat_id: uuid.UUID) -> list[Document]:
     with SessionLocal() as db:
-        return list(db.scalars(select(Document).where(Document.chat_id == chat_id).order_by(Document.created_at)))
+        return list(db.scalars(select(Document).where(scope(db, chat_id)).order_by(Document.created_at)))
 
 
 def opening(document_id: uuid.UUID, chars: int = 160) -> str:
@@ -144,7 +150,7 @@ def opening(document_id: uuid.UUID, chars: int = 160) -> str:
 
 def remove(chat_id: uuid.UUID, document_id: uuid.UUID) -> bool:
     with SessionLocal() as db:
-        document = db.scalar(select(Document).where(Document.id == document_id, Document.chat_id == chat_id))
+        document = db.scalar(select(Document).where(Document.id == document_id, scope(db, chat_id)))
         if document is None:
             return False
         db.delete(document)  # its passages go with it (ON DELETE CASCADE)
@@ -163,6 +169,6 @@ def search(chat_id: uuid.UUID, question: str, k: int = 6) -> list[tuple[Document
     vector = embed_query(question)
     with SessionLocal() as db:
         rows = db.execute(select(Document, DocumentChunk).join(DocumentChunk, DocumentChunk.document_id == Document.id)
-                          .where(Document.chat_id == chat_id)
+                          .where(scope(db, chat_id))
                           .order_by(DocumentChunk.embedding.cosine_distance(vector)).limit(k))
         return [(document, chunk) for document, chunk in rows]

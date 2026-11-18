@@ -101,3 +101,24 @@ def test_message_validation_and_daily_limit(people, model, monkeypatch):
     alice.delete(f"/api/v1/chats/{chat['id']}")  # deleting the messages doesn't give the quota back
     fresh = alice.post("/api/v1/chats").json()
     assert alice.post(f"/api/v1/chats/{fresh['id']}/messages", json={"content": "four"}).status_code == 429
+
+def test_project_research_context_is_shared_only_with_sibling_chats(people, model):
+    from app.db import ChatMessage, SessionLocal
+    import uuid
+
+    alice = people[0]
+    project = alice.post("/api/v1/projects", json={"name": "Transit", "instructions": "Use kilometres."}).json()
+    chats = [alice.post("/api/v1/chats", json={"project_id": project["id"]}).json()["id"] for _ in range(2)]
+    with SessionLocal() as db:
+        db.add(ChatMessage(chat_id=uuid.UUID(chats[0]), role="assistant", agent="search", status="complete",
+                           content="The coastal route is 45 km."))
+        db.commit()
+    def ask(chat_id):
+        response = alice.post(f"/api/v1/chats/{chat_id}/messages", json={"content": "Which route?", "agent": "chat"})
+        assert events(response)[-1][0] == "done"
+        return "\n".join(m.content for m in model["messages"])
+
+    shared = ask(chats[1])
+    assert "Use kilometres." in shared and "coastal route" in shared
+    personal = ask(alice.post("/api/v1/chats").json()["id"])
+    assert "Use kilometres." not in personal and "coastal route" not in personal

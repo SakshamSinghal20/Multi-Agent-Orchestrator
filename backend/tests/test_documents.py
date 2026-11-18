@@ -194,3 +194,24 @@ def test_docs_agent_needs_documents_and_the_router_only_offers_it_with_them(peop
         registry.ask_llm = real_ask
     assert "- `docs`:" not in offered[0] and "- `docs`:" in offered[1]  # offered only once a PDF is attached
     assert "Attached here: handbook.pdf (4 pages), which begins “Welcome to the Acme handbook. Office hours" in offered[1]
+
+def test_project_documents_survive_chat_deletion_and_stay_private(people):
+    alice, bob = people
+    project = alice.post("/api/v1/projects", json={"name": "Handbook"}).json()
+    payload = {"project_id": project["id"]}
+    assert bob.post("/api/v1/chats", json=payload).status_code == 404
+    assert bob.put("/api/v1/projects/" + project["id"], json={"name": "Other"}).status_code == 404
+    assert bob.get("/api/v1/projects").json() == []
+    first, second = [alice.post("/api/v1/chats", json=payload).json()["id"] for _ in range(2)]
+    personal = alice.post("/api/v1/chats").json()["id"]
+    url = f"/api/v1/chats/{first}/documents"
+    data = {"file": ("handbook.pdf", HANDBOOK, "application/pdf")}
+    uploaded = alice.post(url, files=data)
+    assert uploaded.status_code == 201
+    doc_id = uploaded.json()["id"]
+    shared = f"/api/v1/chats/{second}/documents"
+    assert alice.post(shared, files=data).status_code == 200
+    assert alice.get(f"/api/v1/chats/{personal}/documents/{doc_id}/file").status_code == 404
+    assert alice.delete(f"/api/v1/chats/{first}").status_code == 204
+    assert alice.get(f"{shared}/{doc_id}/file").content == HANDBOOK
+    assert alice.delete(f"{shared}/{doc_id}").status_code == 204

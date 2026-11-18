@@ -3,16 +3,19 @@ import WarpGradient from "./components/ui/warp-gradient";
 // and sending a message; Transcript shows the messages and Composer takes the next one.
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Account, AgentInfo, ApiError, ChatDetail, ChatSummary, DocumentInfo, FileEntry, Message, Source, Step, api,
+  Account, AgentInfo, ApiError, ChatDetail, ChatSummary, DocumentInfo, FileEntry, Message, Project, Source, Step, api,
   attachDocument, json, sendMessage,
 } from "./api";
 import Attachments from "./Attachments";
 import Composer from "./Composer";
 import FilesPanel from "./FilesPanel";
 import Sidebar from "./Sidebar";
+import ProjectPicker from "./ProjectPicker";
 import Transcript, { Live } from "./Transcript";
 
 export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedOut: () => void }) {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState("");
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -65,6 +68,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
 
   useEffect(() => {
     refreshChats();
+    api<Project[]>("/projects").then(setProjects).catch(fail);
     api<AgentInfo[]>("/agents").then(setAgents).catch(fail);
   }, [refreshChats, fail]);
 
@@ -99,10 +103,11 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   /** The open chat's id, creating the chat first when this is a new one. */
   async function ensureChat() {
     if (active.current) return active.current;
-    const chat = await api<ChatSummary>("/chats", json("POST"));
+    const chat = await api<ChatSummary>("/chats", json("POST", { project_id: projectId || null }));
     active.current = chat.id;
     setActiveId(chat.id);
     setChats((list) => [chat, ...list]);
+    if (projectId) { refreshFiles(chat.id); refreshDocuments(chat.id); }
     return chat.id;
   }
 
@@ -196,7 +201,13 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
       <Sidebar
         onClose={closeSidebar}
         me={me}
-        chats={chats}
+        chats={chats.filter((chat) => (chat.project_id || "") === projectId)}
+        projectPicker={<ProjectPicker projects={projects} selected={projectId} onError={fail}
+          onSelect={(id) => { setProjectId(id); openChat(null); setDraft(""); }}
+          onSave={(project) => {
+            setProjects((all) => [...all.filter((p) => p.id !== project.id), project]);
+            if (projectId !== project.id) { setProjectId(project.id); openChat(null); setDraft(""); }
+          }} />}
         activeId={activeId}
         onOpen={openChat}
         onChanged={refreshChats}
@@ -211,7 +222,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
           <button className="icon-button menu-button" ref={menuButton} aria-label="Open sidebar" title="Open sidebar" aria-controls="chat-sidebar" onClick={openSidebar}>
             <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           </button>
-          <h1>{title}</h1>
+          <h1>{projectId && <small>{projects.find((p) => p.id === projectId)?.name} / </small>}{title}</h1>
           {files.length > 0 && (
             <button className="files-button" aria-expanded={filesOpen} onClick={() => setFilesOpen((open) => !open)}>
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3.5h4l1.5 1.5H14v8H2z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>

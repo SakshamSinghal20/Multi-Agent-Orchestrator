@@ -23,8 +23,10 @@ the skills); the research page at /research uses that engine with the shopping t
 """
 from fastapi import APIRouter
 
-from app.assistant import chats, files
+from app.assistant import chats, files, projects
 
 router = APIRouter()
+
+router.include_router(projects.router)
 router.include_router(chats.router)
 router.include_router(files.router)

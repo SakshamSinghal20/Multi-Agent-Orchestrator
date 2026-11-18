@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, ReactNode, useState } from "react";
 import { Account, ChatSummary, api, json } from "./api";
 import { Logo } from "./marks";
 
@@ -16,6 +16,7 @@ function group(chats: ChatSummary[]) {
 type Props = {
   onClose: () => void;
   me: Account;
+  projectPicker?: ReactNode;
   chats: ChatSummary[];
   activeId: string | null;
   onOpen: (id: string | null) => void;
@@ -25,7 +26,7 @@ type Props = {
   onSignedOut: () => void;
 };
 
-export default function Sidebar({ onClose, me, chats, activeId, onOpen, onChanged, onDeleted, onError, onSignedOut }: Props) {
+export default function Sidebar({ onClose, projectPicker, me, chats, activeId, onOpen, onChanged, onDeleted, onError, onSignedOut }: Props) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -71,6 +72,7 @@ export default function Sidebar({ onClose, me, chats, activeId, onOpen, onChange
             </svg>
           </button>
         </div>
+        {projectPicker}
         <button className="new-chat" onClick={() => onOpen(null)}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           New chat

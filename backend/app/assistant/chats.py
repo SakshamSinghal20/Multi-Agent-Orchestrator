@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from app.assistant import deep_agent, documents, registry, reports
+from app.assistant import deep_agent, documents, projects, registry, reports
 from app.assistant.base import Event, ReplyError, recent
 from app.assistant.workspace import Workspace
 from app.auth import current_owner, enforce_message_limit
@@ -39,6 +39,10 @@ class ChatIn(BaseModel):
     title: str = Field(default=NEW_TITLE, min_length=1, max_length=200)
 
 
+class CreateChatIn(ChatIn):
+    project_id: uuid.UUID | None = None
+
+
 class SendIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     content: str = Field(min_length=1, max_length=8000)
@@ -46,7 +50,7 @@ class SendIn(BaseModel):
 
 
 def chat_out(chat):
-    return {"id": str(chat.id), "title": chat.title, "created_at": chat.created_at.isoformat(),
+    return {"id": str(chat.id), "title": chat.title, "project_id": str(chat.project_id) if chat.project_id else None, "created_at": chat.created_at.isoformat(),
             "updated_at": chat.updated_at.isoformat()}
 
 
@@ -74,9 +78,12 @@ def list_chats():
 
 
 @router.post("/chats", status_code=201)
-def create_chat(body: ChatIn | None = None):
+def create_chat(body: CreateChatIn | None = None):
     with SessionLocal() as db:
-        chat = Chat(owner=current_owner(), title=(body or ChatIn()).title)
+        body = body or CreateChatIn()
+        if body.project_id:
+            projects.owned_project(db, body.project_id)
+        chat = Chat(owner=current_owner(), title=body.title, project_id=body.project_id)
         db.add(chat)
         db.commit()
         return chat_out(chat)
@@ -143,6 +150,7 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
         chat = owned(db, chat_id, lock=True)
         enforce_message_limit(db)
         past = history(db, chat_id)
+        shared = projects.context(db, chat)
         previous = db.scalar(select(ChatMessage.agent).where(ChatMessage.chat_id == chat_id, ChatMessage.role == "assistant")
                              .order_by(ChatMessage.created_at.desc()).limit(1))
         if chat.title == NEW_TITLE and not past:
@@ -158,7 +166,7 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
         parts, model, sources, activity, run_id, status, error = [], None, None, [], None, "streaming", None
         yield sse("start", {"agent": agent, "user_message": user_out})
         try:
-            for item in registry.AGENTS[agent].reply(past, body.content, chat_id):
+            for item in registry.AGENTS[agent].reply(past + shared, body.content, chat_id):
                 if isinstance(item, Event):
                     if item.name == "sources":
                         sources = item.data["sources"]

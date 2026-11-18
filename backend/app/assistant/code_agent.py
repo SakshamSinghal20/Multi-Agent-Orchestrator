@@ -10,6 +10,7 @@ import time
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from app.assistant.base import Event, today
+from app.assistant.projects import workspace_key
 from app.assistant.workspace import SandboxUnavailable, Workspace, clean_path
 from app.llm import RateLimited, prompt, stream_chunks
 
@@ -127,7 +128,7 @@ STATUS = {"list_files": "Looking at the files", "read_file": "Reading {}", "writ
 def reply(history, content, chat_id):
     """The tool loop: the model works with the tools until it answers without calling one (or runs out of rounds),
     and its text streams as it goes. Each tool call reaches the reader as a `status` then an `activity` event."""
-    workspace = Workspace(chat_id)
+    workspace = Workspace(workspace_key(chat_id))
     files = "\n".join(f"- {f['path']} ({f['size']} bytes)" for f in workspace.files()[:100]) or "(nothing yet)"
     system = prompt("coding").replace("{files}", files).replace("{today}", today())
     messages = [SystemMessage(system), *history, HumanMessage(content)]
