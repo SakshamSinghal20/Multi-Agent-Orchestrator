@@ -1,6 +1,7 @@
 import { FormEvent, useState } from "react";
 import { Account, ChatSummary, api, json } from "./api";
 import { Logo } from "./marks";
+import { ThemeToggle } from "./theme";
 
 function group(chats: ChatSummary[]) {
   const today = new Date().setHours(0, 0, 0, 0);
@@ -107,7 +108,10 @@ export default function Sidebar({ me, chats, activeId, onOpen, onChanged, onDele
         ))}
       </nav>
       <div className="sidebar-foot">
-        <a className="research-link" href="/research">Research runs</a>
+        <div className="foot-row">
+          <a className="research-link" href="/research">Research runs</a>
+          <ThemeToggle />
+        </div>
         <div className="account">
           <span className="avatar" aria-hidden="true">{who.slice(0, 1).toUpperCase()}</span>
           <span className="who">

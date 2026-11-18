@@ -1,12 +1,16 @@
 import { FormEvent, useState } from "react";
 import { Account, AuthConfig, api, json } from "./api";
 import { Logo } from "./marks";
+import { ThemeToggle } from "./theme";
 
-const googleFailed = new URLSearchParams(location.search).get("auth_error") === "google";
+/** Google sent the visitor back without signing them in: they go straight to this screen with the reason. */
+export const googleFailed = new URLSearchParams(location.search).get("auth_error") === "google";
 if (googleFailed) history.replaceState(null, "", "/");
 
-export default function AuthScreen({ config, onSignedIn }: { config: AuthConfig; onSignedIn: (a: Account) => void }) {
-  const [mode, setMode] = useState<"signin" | "signup">("signin");
+export default function AuthScreen({ config, onSignedIn, initialMode = "signin", onBack }: {
+  config: AuthConfig; onSignedIn: (a: Account) => void; initialMode?: "signin" | "signup"; onBack?: () => void;
+}) {
+  const [mode, setMode] = useState<"signin" | "signup">(initialMode);
   const [error, setError] = useState(googleFailed ? "Google sign-in didn't finish. Try again." : "");
   const [busy, setBusy] = useState(false);
 
@@ -31,8 +35,9 @@ export default function AuthScreen({ config, onSignedIn }: { config: AuthConfig;
 
   return (
     <main className="auth">
+      <ThemeToggle className="corner" />
       <section className="auth-intro">
-        <Logo />
+        {onBack ? <button className="logo-button" onClick={onBack} aria-label="Back to the start page"><Logo /></button> : <Logo />}
         <h1>One conversation, a team of agents behind it.</h1>
         <p>Ask anything. The right agent picks it up, and you can see which one answered.</p>
       </section>

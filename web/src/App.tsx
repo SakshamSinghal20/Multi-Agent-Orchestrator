@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { Account, ApiError, AuthConfig, api } from "./api";
-import AuthScreen from "./AuthScreen";
+import AuthScreen, { googleFailed } from "./AuthScreen";
 import ChatScreen from "./ChatScreen";
+import Landing from "./Landing";
 
 export default function App() {
   const [config, setConfig] = useState<AuthConfig | null>(null);
   const [me, setMe] = useState<Account | null | undefined>(undefined);
   const [failed, setFailed] = useState("");
+  // Signed out: the landing page first, then the sign-in screen it leads to.
+  const [entry, setEntry] = useState<"landing" | "signin" | "signup">(googleFailed ? "signin" : "landing");
 
   useEffect(() => {
     Promise.all([
@@ -22,6 +25,10 @@ export default function App() {
 
   if (failed) return <p className="boot-error">{failed}</p>;
   if (me === undefined || !config) return null;
-  if (me === null) return <AuthScreen config={config} onSignedIn={setMe} />;
-  return <ChatScreen me={me} onSignedOut={() => setMe(null)} />;
+  if (me === null) {
+    return entry === "landing"
+      ? <Landing onStart={setEntry} />
+      : <AuthScreen key={entry} config={config} onSignedIn={setMe} initialMode={entry} onBack={() => setEntry("landing")} />;
+  }
+  return <ChatScreen me={me} onSignedOut={() => { setEntry("landing"); setMe(null); }} />;
 }

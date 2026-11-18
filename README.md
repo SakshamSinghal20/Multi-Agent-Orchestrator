@@ -1,6 +1,6 @@
 # Multi-Agent Task Orchestrator
 
-**The assistant workspace** (`/`): sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Four agents, plus Deep mode:
+**The assistant workspace** (`/`): signed-out visitors first see a landing page with a demo that plays by itself (a request is typed, then the agent it would go to lights up, over a slowly moving wave), then sign up or sign in (email and password, or Google), then chat. Each message goes to an agent, picked by the router or by you, and the reply streams in word by word with the agent and model that wrote it. Conversations are saved per account. Four agents, plus Deep mode:
 
 - **Chat** answers from the model's own knowledge: explanations, writing, advice.
 - **Search** answers from the web with numbered citations. It searches SearXNG (one or two queries; follow-ups are rewritten so "and its price?" searches the right thing), reads the top three pages, and cites each fact as [1], [2]… linked to its source. The sources are listed under the reply and saved with it.
@@ -48,7 +48,7 @@ A run takes 15–25 minutes on a local 9b model: the agents read about 30 pages 
 | `backend/app/assistant/` | The assistant: one file per agent (`chat_agent.py`, `search_agent.py`, `code_agent.py`, `document_agent.py`, `deep_agent.py`), the agents as Deep mode steps (`skills.py`), the router (`registry.py`), the code agent's sandbox (`workspace.py`), the docs agent's PDF index (`documents.py`), PDF reports (`reports.py`) and the HTTP routes (`chats.py`, `files.py`). Its `__init__.py` describes how a message flows. |
 | `backend/app/llm.py` | Calling the model chain (`LLM_MODEL` then `LLM_FALLBACKS`); used by the assistant and the research pipeline. |
 | `backend/app/` (the rest) | The API (`main.py`, `auth.py`), the database (`db.py`) and the planner engine Deep mode and the research page share: planner (`graph.py`), shopping agents (`agents.py`), tools (`tooling.py` defines a tool, `tools.py` lists them) and worker (`worker.py`). |
-| `web/` | The React app (Vite, TypeScript) for the assistant: `ChatScreen.tsx` (state and layout), `Transcript.tsx` (messages), `Composer.tsx` (the message box), `FilesPanel.tsx` and `Preview.tsx` (the code agent's files), `Attachments.tsx` (attached PDFs), `RunCard.tsx` (a Deep mode plan), `api.ts` (the backend calls). `npm run build` writes `web/dist/`, which the API serves at `/`. |
+| `web/` | The React app (Vite, TypeScript) for the assistant: `ChatScreen.tsx` (state and layout), `Transcript.tsx` (messages), `Composer.tsx` (the message box), `FilesPanel.tsx` and `Preview.tsx` (the code agent's files), `Attachments.tsx` (attached PDFs), `RunCard.tsx` (a Deep mode plan), `Landing.tsx` and `WaveBars.tsx` (the landing page), `api.ts` (the backend calls). `npm run build` writes `web/dist/`, which the API serves at `/`. |
 | `frontend/` | `index.html`, the research pipeline's page. The API serves it at `/research`. |
 | `infra/` | Config for the compose services (`searxng/settings.yml`) and the code agent's sandbox image (`sandbox/Dockerfile`). |
 | root | `compose.yaml` (Postgres, Mailpit, SearXNG), `.env` / `.env.example`, this README. |
