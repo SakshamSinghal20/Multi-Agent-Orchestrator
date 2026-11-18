@@ -249,7 +249,7 @@ button { cursor: pointer; }
   background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); font-size: 14px;
 }
 .composer {
-  max-width: 46rem; margin: 0 auto; background: var(--surface); border: 1px solid var(--line);
+  position: relative; max-width: 46rem; margin: 0 auto; background: var(--surface); border: 1px solid var(--line);
   border-radius: 16px; padding: 10px 10px 6px;
 }
 .composer:focus-within { border-color: var(--accent); }
@@ -531,3 +531,32 @@ button { cursor: pointer; }
 .theme-toggle:hover { color: var(--ink); background: var(--sunken); }
 .theme-toggle.corner { position: fixed; top: 16px; right: 16px; z-index: 5; }
 .foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -4px 0; }
+
+/* --- the working beam: a short arc of light travelling round the message box while a reply is being written.
+   The ring is a conic gradient cut to the border by a mask; its parent adds the glow, since a filter on the masked
+   element itself would be masked away. The angle animates through a registered custom property. --- */
+@property --beam-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.beam {
+  position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; opacity: 0;
+  transition: opacity 0.45s ease;
+  filter: drop-shadow(0 0 6px color-mix(in srgb, var(--accent) 85%, transparent))
+          drop-shadow(0 0 14px color-mix(in srgb, var(--accent) 40%, transparent));
+}
+.beam-ring {
+  position: absolute; inset: 0; border-radius: inherit; padding: 2px;
+  background: conic-gradient(from var(--beam-angle), transparent 0deg 170deg,
+    color-mix(in srgb, var(--accent) 30%, transparent) 240deg, var(--accent) 315deg, var(--focus) 345deg,
+    color-mix(in srgb, var(--focus) 40%, white) 354deg, transparent 360deg);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  animation: beam-travel 2.4s linear infinite paused;
+}
+.composer.working { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.composer.working .beam { opacity: 1; }
+.composer.working .beam-ring { animation-play-state: running; }
+@keyframes beam-travel { to { --beam-angle: 360deg; } }
+@media (prefers-reduced-motion: reduce) {
+  /* No travelling: a steady glowing border says the same thing. */
+  .beam-ring { animation: none; background: var(--accent); }
+}
