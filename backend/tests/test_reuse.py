@@ -3,7 +3,9 @@ from uuid import uuid4
 import pytest
 from app import agents, tools
 from app.evidence import capture_evidence, product_identity
-NOW=datetime.now(timezone.utc)
+@pytest.fixture(autouse=True)
+def evidence_clock(monkeypatch):
+    monkeypatch.setitem(globals(), "NOW", datetime.now(timezone.utc))
 NAME='Acme Model X 16GB'
 PID=product_identity(NAME)
 URL='https://example.com/product'

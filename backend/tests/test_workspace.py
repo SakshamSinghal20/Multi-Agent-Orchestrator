@@ -49,16 +49,27 @@ def test_workspace_files_read_write_and_limits(workspace, monkeypatch):
     workspace.write("src/app.py", "print('hi')\n")
     assert workspace.files() == [{"path": "src/app.py", "size": 12}]
     assert workspace.read("/workspace/src/app.py") == b"print('hi')\n"
-    (workspace.root / "link").symlink_to("/etc/passwd")
-    with pytest.raises(ValueError):
-        workspace.read("link")  # a symlink on the host is never followed
-    assert [f["path"] for f in workspace.files()] == ["src/app.py"]
     with pytest.raises(ValueError, match="over"):
         workspace.write("big.txt", "x" * (workspace_module.MAX_WRITE_CHARS + 1))
     monkeypatch.setattr(workspace_module, "MAX_FILES", 1)
     with pytest.raises(ValueError, match="already has 1 files"):
         workspace.write("second.py", "")
     workspace.write("src/app.py", "replaced\n")  # replacing a file isn't a new one
+
+
+def test_workspace_ignores_host_symlinks(workspace, tmp_path):
+    workspace.root.mkdir(parents=True)
+    target = tmp_path / "outside.txt"
+    target.write_bytes(b"outside")
+    try:
+        (workspace.root / "link").symlink_to(target)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows account cannot create symlinks")
+        raise
+    with pytest.raises(ValueError):
+        workspace.read("link")
+    assert workspace.files() == []
 
 
 def test_unpack_keeps_only_regular_files_within_limits(workspace, monkeypatch):

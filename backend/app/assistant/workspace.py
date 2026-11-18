@@ -84,15 +84,17 @@ class Workspace:
     def write(self, path: str, content: str):
         if len(content) > MAX_WRITE_CHARS:
             raise ValueError(f"file is over {MAX_WRITE_CHARS} characters")
-        files = self.files()
-        if len(files) >= MAX_FILES and clean_path(path) not in {f["path"] for f in files}:
-            raise ValueError(f"the workspace already has {MAX_FILES} files")
-        if sum(f["size"] for f in files) + len(content.encode()) > MAX_WORKSPACE_BYTES:
-            raise ValueError("the workspace is full")
+        data = content.encode("utf-8")
         with self.lock:
             full = self._file(path)
+            files = self.files()
+            previous = next((f["size"] for f in files if f["path"] == clean_path(path)), None)
+            if previous is None and len(files) >= MAX_FILES:
+                raise ValueError(f"the workspace already has {MAX_FILES} files")
+            if sum(f["size"] for f in files) - (previous or 0) + len(data) > MAX_WORKSPACE_BYTES:
+                raise ValueError("the workspace is full")
             full.parent.mkdir(parents=True, exist_ok=True)
-            full.write_text(content, encoding="utf-8")
+            full.write_bytes(data)
 
     def remove(self, path: str):
         with self.lock:
