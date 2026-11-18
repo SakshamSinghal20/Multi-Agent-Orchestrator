@@ -235,7 +235,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
             </button>
           )}
         </header>
-        <Transcript chatId={activeId} messages={messages} live={live} errors={errors} onPick={send} onRunFinished={reloadMessages} />
+        <Transcript chatId={activeId} agent={agent} messages={messages} live={live} errors={errors} onPick={send} onRunFinished={reloadMessages} />
         <div className="composer-wrap">
           {notice && <p className="notice" role="alert">{notice}</p>}
           <Attachments documents={documents} uploading={uploading} onRemove={removeDocument} />

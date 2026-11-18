@@ -11,14 +11,60 @@ export type Live = {
   agent: string | null; text: string; question: string; status?: string; sources?: Source[]; activity?: Step[];
 };
 
-const SUGGESTIONS = [
-  "Explain how HTTPS keeps a connection private",
-  "Draft a short email asking to move a meeting to Friday",
-  "Compare SQL and NoSQL databases for a small web app",
-];
+/** What a new chat offers to start from, for the agent picked under the message box (Auto shows a mix). */
+const STARTERS: Record<string, { line: string; examples: string[] }> = {
+  auto: {
+    line: "Ask anything, and the right agent picks it up. Or start from one of these.",
+    examples: [
+      "Explain how HTTPS keeps a connection private",
+      "What's new in the latest stable Python release?",
+      "Write a Python script that renames photos by the date they were taken",
+    ],
+  },
+  chat: {
+    line: "Chat answers from what it knows: explanations, writing, advice and ideas.",
+    examples: [
+      "Explain how HTTPS keeps a connection private",
+      "Draft a short email asking to move a meeting to Friday",
+      "Give me five names for a coffee shop near a university",
+    ],
+  },
+  search: {
+    line: "Search answers from the web, with a numbered source for every fact.",
+    examples: [
+      "What's the current RBI repo rate?",
+      "Who won the most recent Formula 1 drivers' championship?",
+      "What's new in the latest stable Python release?",
+    ],
+  },
+  code: {
+    line: "Code writes and runs programs in a sandbox, fixes what fails, and keeps the files.",
+    examples: [
+      "Write a Python script that finds duplicate files in a folder, and test it",
+      "Build a small to-do list web page I can preview",
+      "Write a Go program that counts how often each word appears in a text",
+    ],
+  },
+  docs: {
+    line: "Docs answers from the PDFs you attach with the paperclip, citing the page.",
+    examples: [
+      "Summarise the attached PDF in five bullet points",
+      "What are the key dates and deadlines in this document?",
+      "List every figure the document mentions, with its page",
+    ],
+  },
+  deep: {
+    line: "Deep plans a bigger goal across the agents, runs it once you approve the plan, and writes up the answer.",
+    examples: [
+      "Compare Notion and Obsidian for a student and recommend one",
+      "Research the pros and cons of remote work for software teams and give me a PDF report",
+      "Find me the best wireless earbuds under ₹5000 for running",
+    ],
+  },
+};
 
-export default function Transcript({ chatId, messages, live, errors, onPick, onRunFinished }: {
-  chatId: string | null; messages: Message[]; live: Live | null; errors: Record<string, string>;
+export default function Transcript({ chatId, agent, messages, live, errors, onPick, onRunFinished }: {
+  chatId: string | null; agent: string; messages: Message[]; live: Live | null; errors: Record<string, string>;
   onPick: (text: string) => void; onRunFinished: () => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -34,9 +80,9 @@ export default function Transcript({ chatId, messages, live, errors, onPick, onR
       <div className="transcript empty">
         <div className="column">
           <h2>What should we work on?</h2>
-          <p>Ask a question, or start from one of these.</p>
-          <div className="suggestions">
-            {SUGGESTIONS.map((s) => <button key={s} onClick={() => onPick(s)}>{s}</button>)}
+          <p>{(STARTERS[agent] ?? STARTERS.auto).line}</p>
+          <div className="suggestions" key={agent}>
+            {(STARTERS[agent] ?? STARTERS.auto).examples.map((s) => <button key={s} onClick={() => onPick(s)}>{s}</button>)}
           </div>
         </div>
       </div>
