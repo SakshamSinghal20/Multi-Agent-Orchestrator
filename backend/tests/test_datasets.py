@@ -38,3 +38,12 @@ def test_workbook_sheet_selection():
     assert datasets.read_upload("offers.xlsx", stream.getvalue(), "Results") == [["Branch", "Package"], ["CS", "12"]]
     with pytest.raises(ValueError, match="Worksheet not found"):
         datasets.read_upload("offers.xlsx", stream.getvalue(), "Missing")
+
+
+def test_tables_are_named_without_their_fingerprint():
+    from app.assistant.datasets import label, mentions
+    stored = "employees-d37f1d77d744.csv"
+    assert label(stored) == "employees.csv" and label("plain.csv") == "plain.csv"
+    for message in ("average salary in employees.csv", "salary by city in Employees", "use employees-d37f1d77d744.csv"):
+        assert mentions(message, stored), message
+    assert not mentions("average salary in sales.csv", stored)

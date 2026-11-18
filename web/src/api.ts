@@ -70,6 +70,12 @@ export function attachDocument(chatId: string, file: File) {
   return api<DocumentInfo>(`/chats/${chatId}/documents`, { method: "POST", body: form });
 }
 
+/** Uploads a CSV or XLSX (its first worksheet) as a table for the Data agent; returns the saved table's name. */
+export function attachTable(chatId: string, file: File) {
+  const query = new URLSearchParams({ filename: file.name });
+  return api<{ name: string }>(`/chats/${chatId}/datasets?${query}`, { method: "POST", body: file });
+}
+
 /** A reply printed as a PDF report: shown in the browser, or saved when `download`. */
 export function replyPdfUrl(chatId: string, messageId: string, download = false) {
   return `/api/v1/chats/${chatId}/messages/${messageId}/pdf${download ? "?download=true" : ""}`;

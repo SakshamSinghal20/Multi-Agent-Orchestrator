@@ -224,14 +224,25 @@ def router_context(chat_id):
     return "Available tables: " + ", ".join(names[:12]) if names else None
 
 
+def label(name):
+    """A stored table's name as the user knows it: "employees-d37f1d77d744.csv" -> "employees.csv"."""
+    return re.sub(r"-[0-9a-f]{12}\.csv$", ".csv", name)
+
+
+def mentions(content, name):
+    """Whether the message names this table, by its own name or with or without ".csv"."""
+    text = content.casefold()
+    return any(form.casefold() in text for form in (name, label(name), label(name)[:-4]))
+
+
 def reply(history, content, chat_id):
     names = listed(chat_id)
     if not names:
-        raise ReplyError("Open Spreadsheet analyst in the chat header and upload a CSV or Excel worksheet.")
-    matching = [name for name in names if name.casefold() in content.casefold()]
+        raise ReplyError("There are no tables in this chat yet. Attach a CSV or Excel file with the paperclip, then ask again.")
+    matching = [name for name in names if mentions(content, name)]
     if len(names) > 1 and len(matching) != 1:
         yield "Spreadsheet analyst", "Which table should I use? Include its filename in your question:\n\n" + "\n".join(
-            f"- `{name}`" for name in names)
+            f"- `{label(name)}`" for name in names)
         return
     name = matching[0] if matching else names[0]
     yield Event("status", {"text": "Calculating from the uploaded worksheet..."})
@@ -243,9 +254,9 @@ def reply(history, content, chat_id):
     metric = spec["operation"] + (f" of {spec['column']}" if spec["column"] and spec["operation"] != "count" else "")
     def cell(text):
         return str(text).replace("|", r"\|").replace("\n", " ")
-    lines = [f"**{cell(metric)}** from `{name}`", "",
+    lines = [f"**{cell(metric)}** from `{label(name)}`", "",
              f"| {cell(spec['group'] or 'Group')} | Value |", "|---|---:|"]
     for row in calculation["values"][:30]:
         lines.append(f"| {cell(row['label'] or '(blank)')} | {row['value']:g} |")
-    lines.append(f"\nSkipped {calculation['skipped']} nonnumeric rows. Open Spreadsheet analyst to chart or export the full calculation.")
+    lines.append(f"\nSkipped {calculation['skipped']} nonnumeric rows. Open the table's chip above the message box to chart or export the full calculation.")
     yield "Spreadsheet calculation", "\n".join(lines)

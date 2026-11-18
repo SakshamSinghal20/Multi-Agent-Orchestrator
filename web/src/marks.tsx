@@ -10,10 +10,16 @@ const PALETTES: Record<string, Palette> = {
   search: ["#cdd8ff", "#819be6", "#3a5cc4"],
   code: ["#ffe2ad", "#e3a64c", "#a5621a"],
   docs: ["#f5c8e6", "#c98bc0", "#7a3e6b"],
+  analyst: ["#c9f0f7", "#7fc4d8", "#2b7f97"],
   deep: ["#e4a8cd", "#9a88ab", "#5b8dd9"],  // the colours of the original ghost
 };
 const UNKNOWN: Palette = ["#dfe5e1", "#9aa8a1", "#5b6862"];
 const ORDER = Object.keys(PALETTES);
+
+/** The name an agent is shown by; most are their id, capitalised. */
+export function agentName(agent: string) {
+  return { analyst: "Data" }[agent] ?? agent[0].toUpperCase() + agent.slice(1);
+}
 
 export function AgentMark({ agent, busy = false }: { agent: string | null; busy?: boolean }) {
   const [highlight, middle, deep] = (agent && PALETTES[agent]) || UNKNOWN;
