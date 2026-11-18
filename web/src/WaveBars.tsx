@@ -56,7 +56,7 @@ export default function WaveBars({ className }: { className?: string }) {
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
     const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-    let width = 0, height = 0, colour = "#0e6b5f", frame = 0;
+    let width = 0, height = 0, colour = "#C7CDD6", frame = 0;
     let clock = 0, phaseFront = 0, phaseBack = 0, last = performance.now();
 
     const readColour = () => {
