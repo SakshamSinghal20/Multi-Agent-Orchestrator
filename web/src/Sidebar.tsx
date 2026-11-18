@@ -28,6 +28,8 @@ type Props = {
 export default function Sidebar({ me, chats, activeId, onOpen, onChanged, onDeleted, onError, onSignedOut }: Props) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const visibleChats = chats.filter((chat) => chat.title.toLowerCase().includes(query.trim().toLowerCase()));
 
   async function rename(event: FormEvent<HTMLFormElement>, id: string) {
     event.preventDefault();
@@ -61,15 +63,29 @@ export default function Sidebar({ me, chats, activeId, onOpen, onChanged, onDele
   return (
     <aside className="sidebar">
       <div className="sidebar-top">
-        <Logo />
+        <div className="sidebar-brand"><Logo /><ThemeToggle /></div>
         <button className="new-chat" onClick={() => onOpen(null)}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           New chat
         </button>
+        <a className="research-link" href="/research">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 12h10M5 10V7m3 3V4m3 6V6" strokeLinecap="round" /></svg>
+          Research runs
+          <svg className="research-arrow" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M4 12 12 4M5 4h7v7" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </a>
+      </div>
+      <div className="sidebar-history">
+        <h2>Chat history</h2>
+        <label className="sidebar-search">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="7" cy="7" r="4" /><path d="m10 10 3 3" strokeLinecap="round" /></svg>
+          <input type="search" aria-label="Search chats" placeholder="Search chats" value={query}
+                 onChange={(event) => setQuery(event.target.value)} />
+        </label>
       </div>
       <nav className="chat-list" aria-label="Chats">
         {!chats.length && <p className="list-empty">Your chats will appear here.</p>}
-        {group(chats).map(([label, list]) => (
+        {!!chats.length && !visibleChats.length && <p className="list-empty">No matching chats.</p>}
+        {group(visibleChats).map(([label, list]) => (
           <section key={label}>
             <h2>{label}</h2>
             <ul>
@@ -90,7 +106,10 @@ export default function Sidebar({ me, chats, activeId, onOpen, onChanged, onDele
                   ) : (
                     <>
                       <button className="chat-link" aria-current={chat.id === activeId ? "page" : undefined}
-                              onClick={() => onOpen(chat.id)}>{chat.title}</button>
+                              onClick={() => onOpen(chat.id)}>
+                        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M3 3h10v7H7l-3 3v-3H3z" strokeLinejoin="round" /></svg>
+                        <span>{chat.title}</span>
+                      </button>
                       <span className="chat-actions">
                         <button className="icon-button" aria-label={`Rename ${chat.title}`} title="Rename" onClick={() => setRenaming(chat.id)}>
                           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.5l3 3L6 13H3v-3z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" /></svg>
@@ -108,14 +127,10 @@ export default function Sidebar({ me, chats, activeId, onOpen, onChanged, onDele
         ))}
       </nav>
       <div className="sidebar-foot">
-        <div className="foot-row">
-          <a className="research-link" href="/research">Research runs</a>
-          <ThemeToggle />
-        </div>
         <div className="account">
           <span className="avatar" aria-hidden="true">{who.slice(0, 1).toUpperCase()}</span>
           <span className="who">
-            <span className="who-name">{who}</span>
+            <span className="who-name">{me.mode === "local" ? "Local workspace" : who}</span>
             {me.name && <span className="who-email">{me.username}</span>}
           </span>
           {me.mode === "accounts" && <button className="sign-out" onClick={signOut}>Sign out</button>}

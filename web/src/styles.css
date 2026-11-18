@@ -101,26 +101,44 @@ button { cursor: pointer; }
 .scrim { display: none; }
 
 .sidebar {
-  display: flex; flex-direction: column; min-height: 0; background: var(--sunken); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--line);
 }
-.sidebar-top { padding: 16px 14px 10px; display: grid; gap: 14px; }
+.sidebar-top { padding: 19px 16px 15px; display: grid; gap: 5px; }
+.sidebar-brand { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 15px; }
+.sidebar-brand .logo { letter-spacing: -.025em; }
 .new-chat {
-  display: flex; align-items: center; gap: 8px; padding: 9px 12px; border: 1px solid var(--line);
-  border-radius: 10px; background: var(--surface); font-weight: 500; text-align: left;
+  display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line);
+  border-radius: 9px; background: var(--accent-soft); color: var(--ink);
+  min-height: 41px; font-weight: 650; text-align: left; font-size: 14px;
 }
+.new-chat svg { box-sizing: content-box; padding: 4px; border-radius: 5px; background: var(--accent); color: var(--accent-ink); }
 .new-chat:hover { border-color: var(--accent); }
-.chat-list { flex: 1; overflow-y: auto; padding: 4px 8px 12px; }
-.chat-list h2 { font-size: 12px; font-weight: 600; color: var(--faint); margin: 14px 8px 4px; }
+.sidebar-history { margin: 0 16px; padding: 14px 0 4px; border-top: 1px solid var(--line); }
+.sidebar-history h2 { margin: 0 0 9px; font-weight: 650; font-size: 13px; }
+.sidebar-search {
+  display: flex; align-items: center; gap: 8px; min-height: 38px; padding: 0 10px;
+  color: var(--muted); background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+}
+.sidebar-search:focus-within { border-color: var(--focus); }
+.sidebar-search svg { flex: none; }
+.sidebar-search input { width: 100%; min-width: 0; border: 0; background: transparent; font-size: 13px; }
+.sidebar-search input::placeholder { color: var(--faint); }
+.chat-list { flex: 1; overflow-y: auto; padding: 4px 12px 12px; }
+.chat-list h2 { font-size: 11px; font-weight: 600; color: var(--faint); margin: 14px 8px 4px; }
 .chat-list ul { list-style: none; margin: 0; padding: 0; }
 .chat-list li { position: relative; display: flex; align-items: center; border-radius: 8px; }
-.chat-list li:hover, .chat-list li.active { background: var(--bg); }
+.chat-list li:hover, .chat-list li:focus-within { background: var(--sunken); }
+.chat-list li.active { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent-text); }
 .chat-list li.active .chat-link { color: var(--ink); font-weight: 500; }
 .chat-link {
   flex: 1; min-width: 0; border: 0; background: transparent; text-align: left; padding: 7px 8px;
-  color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: flex; align-items: center; gap: 8px; min-height: 37px; color: var(--muted); font-size: 13px;
 }
-.chat-actions { display: none; padding-right: 2px; }
-.chat-list li:hover .chat-actions, .chat-list li:focus-within .chat-actions, .chat-list li.active .chat-actions { display: flex; }
+.chat-link svg { flex: none; }
+.chat-link span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-actions { display: flex; opacity: 0; padding-right: 2px; }
+.chat-list li:hover .chat-actions, .chat-list li:focus-within .chat-actions, .chat-list li.active .chat-actions { opacity: 1; }
+.chat-actions .icon-button { width: 24px; }
 .chat-list form { flex: 1; padding: 3px; }
 .chat-list form input { width: 100%; border: 1px solid var(--accent); border-radius: 6px; padding: 4px 6px; background: var(--surface); }
 .confirm { flex: 1; display: flex; align-items: center; gap: 6px; padding: 5px 8px; font-size: 13px; }
@@ -129,12 +147,13 @@ button { cursor: pointer; }
 .confirm .danger { background: var(--danger); color: var(--surface); }
 .list-empty { color: var(--faint); font-size: 14px; padding: 8px; }
 .sidebar-foot { border-top: 1px solid var(--line); padding: 10px 14px 14px; display: grid; gap: 10px; }
-.research-link { color: var(--muted); font-size: 14px; text-decoration: none; padding: 2px 0; }
-.research-link:hover { color: var(--ink); text-decoration: underline; }
-.account { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.research-link { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 13px; text-decoration: none; padding: 8px 10px; border-radius: 8px; }
+.research-link:hover { color: var(--ink); background: var(--sunken); }
+.research-arrow { margin-left: auto; }
+.account { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 4px 2px; }
 .avatar {
   flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
-  background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 14px;
+  background: var(--accent-soft); color: var(--accent-text); font-weight: 600; font-size: 14px;
 }
 .who { flex: 1; min-width: 0; display: grid; line-height: 1.25; }
 .who-name, .who-email { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -276,7 +295,7 @@ button { cursor: pointer; }
   .transcript { padding: 20px 16px 8px; }
   .composer-wrap { padding: 6px 12px 12px; }
   .composer-hint { display: none; }
-  .chat-actions { display: flex; }
+  .chat-actions { opacity: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
 
@@ -517,7 +536,6 @@ button { cursor: pointer; }
 /* --- the theme switch: in the landing nav, the sign-in screen's corner and the chat list's footer --- */
 .theme-toggle:hover { color: var(--ink); background: var(--sunken); }
 .theme-toggle.corner { position: fixed; top: 16px; right: 16px; z-index: 5; }
-.foot-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -4px 0; }
 
 /* --- the working beam: a short arc of light travelling round the message box while a reply is being written.
    The ring is a conic gradient cut to the border by a mask; its parent adds the glow, since a filter on the masked
