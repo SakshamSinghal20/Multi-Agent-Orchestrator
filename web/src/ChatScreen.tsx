@@ -1,3 +1,4 @@
+import WarpGradient from "./components/ui/warp-gradient";
 // The signed-in screen: the chat list, the open conversation, and the Code agent's files beside it. It owns the state
 // and sending a message; Transcript shows the messages and Composer takes the next one.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -192,6 +193,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
       />
       <button className="scrim" aria-label="Close the chat list" onClick={() => setSidebarOpen(false)} tabIndex={-1} />
       <main className="chat">
+        <WarpGradient />
         <header className="chat-head">
           <button className="icon-button menu-button" aria-label="Show chats" onClick={() => setSidebarOpen(true)}>
             <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
