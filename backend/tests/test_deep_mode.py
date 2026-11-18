@@ -105,6 +105,42 @@ def test_follow_up_goals_carry_the_conversation(people, model, deep):
     assert "User: I take notes on an iPad" in deep["conversation"]
 
 
+def test_revised_plan_needs_new_confirmation(people, model, deep, monkeypatch):
+    alice, bob = people[:2]
+    _, got = start(alice)
+    run_id = got[-1][1]["message"]["run_id"]
+    path = f"/api/v1/runs/{run_id}"
+    worker = Worker()
+    worker.tick(uuid.UUID(run_id))
+    version = alice.get(path).json()["state_version"]
+    change = {"expected_version": version, "instruction": "Focus on offline support"}
+    assert bob.post(path + "/plan/changes", json=change).status_code == 404
+    assert alice.post(path + "/plan/changes", json=change).status_code == 200
+    assert alice.post(path + "/decision", json={"expected_version": version, "decision": "confirm"}).status_code == 409
+    def revised(goal, tools, requirements, conversation=""):
+        assert change["instruction"] in goal and "Find app A's price" in goal
+        plan = two_searches_then_write(goal, tools, requirements)
+        plan.summary = "Compare offline support"
+        return plan
+    monkeypatch.setattr(graph_module, "call_llm", revised)
+    worker.tick(uuid.UUID(run_id))
+    assert alice.get(path).json()["status"] == "PLAN_READY"
+    assert alice.get(path + "/plan").json()["summary"] == "Compare offline support"
+    latest = alice.get(path).json()["state_version"]
+    assert alice.post(path + "/plan/changes", json={"expected_version": latest,
+                      "instruction": "Do not email. Include a summary."}).status_code == 200
+    def revised_again(goal, tools, requirements, conversation=""):
+        assert change["instruction"] in goal and "Include a summary" in goal
+        assert "notify.email" not in tools and not requirements.email_allowed
+        return two_searches_then_write(goal, tools, requirements)
+    monkeypatch.setattr(graph_module, "call_llm", revised_again)
+    worker.tick(uuid.UUID(run_id))
+    assert confirm(alice, run_id).status_code == 200
+    worker.tick(uuid.UUID(run_id))
+    assert alice.get(path).json()["status"] == "COMPLETED"
+    assert "Focus on offline support" in deep["write"] and "Include a summary" in deep["write"]
+
+
 @pytest.mark.parametrize("ending,content,status", [
     ("reject", "The run was rejected, so the rest of the plan didn't run.", "complete"),
     ("plan_fails", "I couldn't make a plan for this.", "failed"),

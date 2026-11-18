@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
-from app.constraints import constrain_requirements, explicit_budget
+from app.constraints import constrain_requirements, email_allowed, explicit_budget
 from app.auth import current_owner
 from app.db import PreferenceProfile, SessionLocal
 from app.schemas import Requirements
@@ -91,9 +91,15 @@ def effective_requirements(goal: str, extracted: Requirements, context: dict | N
     budget = req.budget_inr
     if explicit_budget(goal) is None and not unlimited:
         budget = profile.budget_inr
+    allow_email = req.email_allowed
+    for change in context.get("plan_feedback", []):
+        allow_email = allow_email and email_allowed(change)
+        revised_budget = explicit_budget(change)
+        if revised_budget is not None or re.search(r"\b(no budget(?: limit)?|unlimited budget)\b", change, re.I):
+            budget = revised_budget
     excluded = list(req.excluded_brands)
     excluded += [brand for brand in profile.excluded_brands if not explicit_inclusion(goal, brand, req.requested_models)]
-    return req.model_copy(update={"budget_inr": budget,
+    return req.model_copy(update={"budget_inr": budget, "email_allowed": allow_email,
         "excluded_brands": list(dict.fromkeys(excluded)),
         "preferred_brands": req.preferred_brands or profile.preferred_brands,
         "priorities": list(dict.fromkeys(req.priorities + req.uses + profile.priorities))})

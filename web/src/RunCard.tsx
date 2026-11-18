@@ -42,14 +42,21 @@ export default function RunCard({ runId, waiting, onFinished }: {
   const [email, setEmail] = useState<EmailPreview | null>(null);
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [instruction, setInstruction] = useState("");
   const finished = useRef(!waiting);  // a run that had already ended when the chat opened needs no reload
+  const loadSequence = useRef(0);
 
   const load = useCallback(async () => {
+    const sequence = ++loadSequence.current;
     const next = await api<RunInfo>(`/runs/${runId}`);
+    const nextPlan = HAS_PLAN.includes(next.status) ? await api<PlanInfo>(`/runs/${runId}/plan`) : null;
+    const nextEmail = next.status === "AWAITING_APPROVAL"
+      ? await api<EmailPreview>(`/runs/${runId}/email-preview`).catch(() => null) : null;
+    if (sequence !== loadSequence.current) return next;
+    setPlan(nextPlan);
+    setEmail(nextEmail);
     setRun(next);
-    if (HAS_PLAN.includes(next.status)) setPlan(await api<PlanInfo>(`/runs/${runId}/plan`));
-    setEmail(next.status === "AWAITING_APPROVAL"
-      ? await api<EmailPreview>(`/runs/${runId}/email-preview`).catch(() => null) : null);
     if (FINISHED.includes(next.status) && !finished.current) {
       finished.current = true;
       onFinished();  // the answer (or why it stopped) is in the message now
@@ -86,6 +93,23 @@ export default function RunCard({ runId, waiting, onFinished }: {
       await load();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : "That didn't work. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function revise() {
+    if (!run || !instruction.trim()) return;
+    setBusy(true);
+    try {
+      await api(`/runs/${runId}/plan/changes`, json("POST", {
+        expected_version: run.state_version, instruction,
+      }));
+      setEditing(false);
+      setInstruction("");
+      await load();
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : "Couldn't revise the plan.");
     } finally {
       setBusy(false);
     }
@@ -128,8 +152,16 @@ export default function RunCard({ runId, waiting, onFinished }: {
         : list)}
       {run.status === "PLAN_READY" && (
         <div className="run-actions">
+          {editing ? <form className="plan-feedback" onSubmit={(e) => { e.preventDefault(); void revise(); }}>
+            <label>What should change?<textarea autoFocus maxLength={2000} value={instruction}
+              onChange={(e) => setInstruction(e.target.value)} /></label>
+            <button className="primary" disabled={busy || !instruction.trim()}>Revise plan</button>
+            <button type="button" disabled={busy} onClick={() => setEditing(false)}>Cancel</button>
+          </form> : <>
           <button className="primary" disabled={busy} onClick={() => decide("confirm")}>Run this plan</button>
+          <button disabled={busy} onClick={() => setEditing(true)}>Request changes</button>
           <button disabled={busy} onClick={() => decide("reject")}>Reject</button>
+          </>}
         </div>
       )}
       {run.status === "AWAITING_APPROVAL" && (

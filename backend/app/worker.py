@@ -114,14 +114,16 @@ class Worker:
             if run is None or run.lease_owner != self.worker_id:
                 return
             status = RunStatus(run.status)
+            round_number = (run.context or {}).get("planning_round", 1)
         if self.graph is not None:
-            self.run_graph(self.graph, run_id, status)
+            self.run_graph(self.graph, run_id, status, round_number)
         else:
             with open_checkpointer() as checkpointer:
-                self.run_graph(build_graph(checkpointer), run_id, status)
+                self.run_graph(build_graph(checkpointer), run_id, status, round_number)
 
-    def run_graph(self, graph, run_id: uuid.UUID, status: RunStatus) -> None:
-        config = {"configurable": {"thread_id": str(run_id), "worker_id": self.worker_id}}
+    def run_graph(self, graph, run_id: uuid.UUID, status: RunStatus, round_number: int = 1) -> None:
+        thread = str(run_id) if round_number == 1 else f"{run_id}:plan:{round_number}"
+        config = {"configurable": {"thread_id": thread, "worker_id": self.worker_id}}
         if status in (RunStatus.CREATED, RunStatus.PLANNING):
             graph.invoke({"run_id": str(run_id)}, config)
             return

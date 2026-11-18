@@ -137,19 +137,24 @@ def planner(state: State, config: RunnableConfig) -> State:
                        event_type="PLANNING_STARTED", actor="worker",
                        payload={"model": settings.llm_model})
         goal, expected_version, context = run.goal, run.state_version, run.context or {}
+        goal_with_changes = "\n\n".join([goal, *context.get("plan_feedback", [])])
 
     # The model call runs without a database transaction or row lock.
     try:
         with measure("planning"):
-            requirements = effective_requirements(goal, extract_requirements(goal), context)
+            requirements = effective_requirements(goal, extract_requirements(goal_with_changes), context)
             tools = active_tools()
             if not requirements.email_allowed:
                 tools.pop("notify.email", None)
             for name in skills.unavailable(context):  # a research-page run plans the shopping team alone
                 tools.pop(name, None)
-            if context.get("chat_id") and not re.search(r"\be-?mail", goal, re.I):
+            if context.get("chat_id") and not re.search(r"\be-?mail", goal_with_changes, re.I):
                 tools.pop("notify.email", None)  # a chat gets the answer in the chat; email only when the goal asks
-            plan = constrain_plan(call_llm(goal, tools, requirements, context.get("conversation", "")), requirements)
+            planning_goal = goal_with_changes
+            if context.get("previous_steps"):
+                prior = "\n".join(context["previous_steps"])
+                planning_goal += f"\n\nRevise these prior steps according to the requested changes above:\n{prior}"
+            plan = constrain_plan(call_llm(planning_goal, tools, requirements, context.get("conversation", "")), requirements)
             if "notify.email" not in tools:  # the model may add it anyway; it isn't one of this run's tools
                 plan.steps = [step for step in plan.steps if step.tool != "notify.email"]
             errors = validate(plan, tools)

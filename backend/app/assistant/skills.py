@@ -141,7 +141,8 @@ def findings(steps: list[dict]) -> tuple[str, list[dict]]:
 def write(args: WriteArgs, call: Call) -> Answer:
     context = run_context(call)
     with SessionLocal() as db:
-        goal = db.get(Run, call.run_id).goal
+        run = db.get(Run, call.run_id)
+        goal = "\n\n".join([run.goal, *(run.context or {}).get("plan_feedback", [])])
     found, sources = findings(call.input.get("_steps", []))
     numbered = "\n".join(f"[{n}] {s['title']}{', ' + s['detail'] if s.get('detail') else ''}"
                          for n, s in enumerate(sources, 1)) or "(none)"

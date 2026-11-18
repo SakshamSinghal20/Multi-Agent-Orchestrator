@@ -181,6 +181,7 @@ class ChatMessage(Base):
     activity: Mapped[list | None] = mapped_column(JSONB)  # the Code agent's tool steps [{tool, target, ok, detail}]
     run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))  # a Deep mode run
     report: Mapped[dict | None] = mapped_column(JSONB)  # {title, pages}: a Deep mode answer that comes as a PDF
+    draft: Mapped[dict | None] = mapped_column(JSONB, deferred=True)  # loaded only in the reply editor
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

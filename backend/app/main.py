@@ -24,6 +24,7 @@ from app.run_controls import router as controls_router
 from app.auth import AuthMiddleware, router as auth_router
 from app.assistant import router as assistant_router
 from app.assistant.datasets import router as datasets_router
+from app.assistant.editing import router as editing_router
 from app.research_history import router as history_router
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,6 +40,7 @@ app.include_router(conversation_router)
 app.include_router(controls_router)
 app.include_router(assistant_router)
 app.include_router(datasets_router)
+app.include_router(editing_router)
 app.include_router(history_router)
 app.mount("/assets", StaticFiles(directory=APP_DIR / "assets", check_dir=False), name="assets")
 

@@ -4,6 +4,7 @@ import { Message, Source, Step, replyPdfUrl } from "./api";
 import Markdown, { citedNumbers } from "./Markdown";
 import { AgentMark } from "./marks";
 import RunCard from "./RunCard";
+import ReplyEditor from "./ReplyEditor";
 
 /** The reply while it streams in, before it's saved. */
 export type Live = {
@@ -83,6 +84,7 @@ function AssistantTurn({ chatId, message, live, error, onRunFinished }: {
         : live && <p className="thinking"><span /><span /><span /> {live.status ?? "Thinking"}</p>}
       {sources.length > 0 && <Sources sources={sources} text={text} live={!!live} />}
       {chatId && message?.report && <ReportCard chatId={chatId} messageId={message.id} report={message.report} />}
+      {chatId && message && printable(message) && <ReplyEditor chatId={chatId} messageId={message.id} />}
       {chatId && message && printable(message) && !message.report && (
         <div className="turn-actions">
           <a href={replyPdfUrl(chatId, message.id, true)} download>
