@@ -15,6 +15,8 @@ import Sidebar from "./Sidebar";
 import ProjectPicker from "./ProjectPicker";
 import Transcript, { Live } from "./Transcript";
 
+const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedOut: (explicitly?: boolean) => void }) {
   // The open chat is the one in the address (/chat/<id>); /chat alone is a new chat.
   const { chatId } = useParams();
@@ -91,6 +93,15 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   }
 
   useEffect(() => {
+    // Only a chat id goes into API paths. The address is decoded, so a crafted link like /chat/..%2F..%2Fx could
+    // otherwise point the app's signed-in requests at another API route; anything else counts as a missing chat.
+    if (chatId && !CHAT_ID.test(chatId)) {
+      active.current = null;
+      setActiveId(null);
+      navigate("/chat", { replace: true });
+      setNotice("That chat doesn't exist, or it isn't yours.");
+      return;
+    }
     const id = chatId ?? null;
     if (id !== active.current) loadChat(id);  // a new chat already open under its new address isn't reloaded
     // eslint-disable-next-line react-hooks/exhaustive-deps
