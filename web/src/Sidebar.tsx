@@ -1,7 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Account, ChatSummary, api, json } from "./api";
 import { Logo } from "./marks";
-import { ThemeToggle } from "./theme";
 
 function group(chats: ChatSummary[]) {
   const today = new Date().setHours(0, 0, 0, 0);
@@ -15,6 +14,7 @@ function group(chats: ChatSummary[]) {
 }
 
 type Props = {
+  onClose: () => void;
   me: Account;
   chats: ChatSummary[];
   activeId: string | null;
@@ -25,7 +25,7 @@ type Props = {
   onSignedOut: () => void;
 };
 
-export default function Sidebar({ me, chats, activeId, onOpen, onChanged, onDeleted, onError, onSignedOut }: Props) {
+export default function Sidebar({ onClose, me, chats, activeId, onOpen, onChanged, onDeleted, onError, onSignedOut }: Props) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -61,9 +61,16 @@ export default function Sidebar({ me, chats, activeId, onOpen, onChanged, onDele
 
   const who = me.name || me.username;
   return (
-    <aside className="sidebar">
+    <aside id="chat-sidebar" className="sidebar">
       <div className="sidebar-top">
-        <div className="sidebar-brand"><Logo /><ThemeToggle /></div>
+        <div className="sidebar-brand">
+          <Logo />
+          <button type="button" className="icon-button" aria-label="Close sidebar" title="Close sidebar" onClick={onClose}>
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <rect x="2.5" y="3" width="15" height="14" rx="2" /><path d="M7 3v14m6-10-3 3 3 3" />
+            </svg>
+          </button>
+        </div>
         <button className="new-chat" onClick={() => onOpen(null)}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           New chat

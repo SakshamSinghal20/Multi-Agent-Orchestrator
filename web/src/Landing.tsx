@@ -2,7 +2,6 @@
 // request, then lighting up the agent the router would hand it to), and the way in. Nothing here takes input.
 import { useEffect, useState } from "react";
 import { AgentMark, Logo } from "./marks";
-import { ThemeToggle } from "./theme";
 import WaveBars from "./WaveBars";
 
 const AGENTS = [
@@ -95,7 +94,6 @@ export default function Landing({ onStart }: { onStart: (mode: "signin" | "signu
       <header className="landing-nav">
         <Logo />
         <nav>
-          <ThemeToggle />
           <button className="link-button" onClick={() => onStart("signin")}>Sign in</button>
           <button className="primary small" onClick={() => onStart("signup")}>Create account</button>
         </nav>

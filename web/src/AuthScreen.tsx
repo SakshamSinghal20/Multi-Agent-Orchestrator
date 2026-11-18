@@ -1,7 +1,6 @@
 import { FormEvent, useState } from "react";
 import { Account, AuthConfig, api, json } from "./api";
 import { Logo } from "./marks";
-import { ThemeToggle } from "./theme";
 
 /** Google sent the visitor back without signing them in: they go straight to this screen with the reason. */
 export const googleFailed = new URLSearchParams(location.search).get("auth_error") === "google";
@@ -35,7 +34,6 @@ export default function AuthScreen({ config, onSignedIn, initialMode = "signin",
 
   return (
     <main className="auth">
-      <ThemeToggle className="corner" />
       <section className="auth-intro">
         {onBack ? <button className="logo-button" onClick={onBack} aria-label="Back to the start page"><Logo /></button> : <Logo />}
         <h1>One conversation, a team of agents behind it.</h1>
@@ -74,7 +72,7 @@ export default function AuthScreen({ config, onSignedIn, initialMode = "signin",
           </label>
           {error && <p className="form-error" role="alert">{error}</p>}
           <button className="primary" disabled={busy}>
-            {busy ? "One moment…" : mode === "signin" ? "Sign in" : "Create account"}
+            {busy ? "One momentâ€¦" : mode === "signin" ? "Sign in" : "Create account"}
           </button>
         </form>
       </section>

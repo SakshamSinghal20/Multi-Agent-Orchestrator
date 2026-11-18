@@ -23,6 +23,18 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   const [notice, setNotice] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [desktopCollapsed, setDesktopCollapsed] = useState(false);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  function closeSidebar() {
+    if (!window.matchMedia("(max-width: 860px)").matches) setDesktopCollapsed(true);
+    setSidebarOpen(false);
+    requestAnimationFrame(() => menuButton.current?.focus());
+  }
+  function openSidebar() {
+    if (window.matchMedia("(max-width: 860px)").matches) setSidebarOpen(true);
+    else setDesktopCollapsed(false);
+    requestAnimationFrame(() => document.querySelector<HTMLButtonElement>("#chat-sidebar .sidebar-brand button")?.focus());
+  }
   const [files, setFiles] = useState<FileEntry[]>([]);
   const [filesOpen, setFilesOpen] = useState(false);
   const [documents, setDocuments] = useState<DocumentInfo[]>([]);
@@ -58,7 +70,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
 
   useEffect(() => {
     if (!sidebarOpen) return;
-    const close = (e: globalThis.KeyboardEvent) => e.key === "Escape" && setSidebarOpen(false);
+    const close = (e: globalThis.KeyboardEvent) => e.key === "Escape" && closeSidebar();
     addEventListener("keydown", close);
     return () => removeEventListener("keydown", close);
   }, [sidebarOpen]);
@@ -180,8 +192,9 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
 
   const title = chats.find((c) => c.id === activeId)?.title ?? "New chat";
   return (
-    <div className={`chat-screen${sidebarOpen ? " sidebar-open" : ""}${filesOpen && activeId ? " files-open" : ""}`}>
+    <div className={`chat-screen${desktopCollapsed ? " sidebar-collapsed" : ""}${sidebarOpen ? " sidebar-open" : ""}${filesOpen && activeId ? " files-open" : ""}`}>
       <Sidebar
+        onClose={closeSidebar}
         me={me}
         chats={chats}
         activeId={activeId}
@@ -191,11 +204,11 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         onError={fail}
         onSignedOut={onSignedOut}
       />
-      <button className="scrim" aria-label="Close the chat list" onClick={() => setSidebarOpen(false)} tabIndex={-1} />
+      <button className="scrim" aria-label="Close the chat list" onClick={closeSidebar} tabIndex={-1} />
       <main className="chat">
         <WarpGradient />
         <header className="chat-head">
-          <button className="icon-button menu-button" aria-label="Show chats" onClick={() => setSidebarOpen(true)}>
+          <button className="icon-button menu-button" ref={menuButton} aria-label="Open sidebar" title="Open sidebar" aria-controls="chat-sidebar" onClick={openSidebar}>
             <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
           </button>
           <h1>{title}</h1>

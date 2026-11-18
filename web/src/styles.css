@@ -97,7 +97,7 @@ button { cursor: pointer; }
 .form-error { margin: 0; color: var(--danger); font-size: 14px; }
 
 /* --- the chat screen: chat list, conversation, files --- */
-.chat-screen { height: 100%; display: grid; grid-template-columns: 272px minmax(0, 1fr); }
+.chat-screen { height: 100%; display: grid; grid-template-columns: var(--sidebar-column, 272px) minmax(0, 1fr); }
 .scrim { display: none; }
 
 .sidebar {
@@ -280,7 +280,14 @@ button { cursor: pointer; }
 .composer-hint { margin: 4px 4px 0; font-size: 12px; color: var(--faint); }
 
 /* --- narrow screens: the chat list slides over the conversation --- */
+@media (width > 860px) {
+  .sidebar-collapsed { --sidebar-column: 0px; }
+  .sidebar-collapsed .sidebar { visibility: hidden; overflow: hidden; }
+  .sidebar-collapsed .menu-button { display: inline-grid; }
+}
 @media (max-width: 860px) {
+  .chat-screen:not(.sidebar-open) .sidebar { visibility: hidden; }
+  .sidebar-open .menu-button { visibility: hidden; }
   .auth { grid-template-columns: 1fr; padding: 32px 16px; gap: 28px; }
   .auth-intro h1 { margin-top: 20px; }
   .chat-screen { grid-template-columns: minmax(0, 1fr); }
@@ -343,7 +350,7 @@ button { cursor: pointer; }
 .files-button[aria-expanded="true"] { border-color: var(--accent); color: var(--accent-text); }
 .files-button .count { color: var(--muted); font-variant-numeric: tabular-nums; }
 
-.chat-screen.files-open { grid-template-columns: 272px minmax(0, 1fr) minmax(320px, 420px); }
+.chat-screen.files-open { grid-template-columns: var(--sidebar-column, 272px) minmax(0, 1fr) minmax(320px, 420px); }
 .files-panel {
   display: flex; flex-direction: column; min-height: 0; min-width: 0; background: var(--surface);
   border-left: 1px solid var(--line);
@@ -381,7 +388,7 @@ button { cursor: pointer; }
 
 /* the files panel slides over the conversation when there's no room beside it */
 @media (max-width: 1100px) {
-  .chat-screen.files-open { grid-template-columns: 272px minmax(0, 1fr); }
+  .chat-screen.files-open { grid-template-columns: var(--sidebar-column, 272px) minmax(0, 1fr); }
   .files-panel { position: fixed; inset: 0 0 0 auto; width: min(420px, 100vw); z-index: 30; box-shadow: 0 0 40px rgb(0 0 0 / 0.2); }
 }
 @media (max-width: 860px) {
