@@ -1,18 +1,47 @@
-// Each agent gets a colour and a letter, so a reply shows at a glance which agent wrote it.
-const AGENTS: Record<string, { color: string; letter: string }> = {
-  chat: { color: "var(--agent-chat)", letter: "C" },
-  search: { color: "var(--agent-search)", letter: "S" },
-  code: { color: "var(--agent-code)", letter: "</" },
-  docs: { color: "var(--agent-docs)", letter: "D" },
-  deep: { color: "var(--agent-deep)", letter: "Δ" },
-};
+import { CSSProperties } from "react";
 
-export function AgentMark({ agent }: { agent: string }) {
-  const style = AGENTS[agent] ?? { color: "var(--muted)", letter: agent.slice(0, 1).toUpperCase() };
+// Each agent is a little ghost in its own colours, so a reply shows at a glance which agent wrote it. The colour
+// swirls slowly inside it and its eyes blink and glance around; while the agent is working (`busy`) it looks around
+// faster. The outline is one SVG clip path (GhostShape, rendered once at the root) that scales to any size.
+
+type Palette = [highlight: string, middle: string, deep: string];
+const PALETTES: Record<string, Palette> = {
+  chat: ["#b7efd9", "#5fbfa8", "#1f7d6e"],
+  search: ["#cdd8ff", "#819be6", "#3a5cc4"],
+  code: ["#ffe2ad", "#e3a64c", "#a5621a"],
+  docs: ["#f5c8e6", "#c98bc0", "#7a3e6b"],
+  deep: ["#e4a8cd", "#9a88ab", "#5b8dd9"],  // the colours of the original ghost
+};
+const UNKNOWN: Palette = ["#dfe5e1", "#9aa8a1", "#5b6862"];
+const ORDER = Object.keys(PALETTES);
+
+export function AgentMark({ agent, busy = false }: { agent: string | null; busy?: boolean }) {
+  const [highlight, middle, deep] = (agent && PALETTES[agent]) || UNKNOWN;
+  const position = Math.max(0, ORDER.indexOf(agent ?? ""));
+  const style = {
+    "--ghost-1": highlight, "--ghost-2": middle, "--ghost-3": deep,
+    "--ghost-delay": `${-position * 1.7}s`,  // so the ghosts on screen don't all blink at once
+  } as CSSProperties;
   return (
-    <span className="agent-mark" style={{ background: style.color }} aria-hidden="true">
-      {style.letter}
+    <span className={`agent-mark ghost${busy ? " busy" : ""}`} style={style} aria-hidden="true">
+      <span className="ghost-body">
+        <span className="ghost-swirl" />
+        <span className="ghost-eyes"><i /><i /></span>
+      </span>
     </span>
+  );
+}
+
+/** The ghost's outline, in units of the box it fills: a dome, straight sides, and three rounded lobes at the foot. */
+export function GhostShape() {
+  return (
+    <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true" focusable="false">
+      <clipPath id="ghost-shape" clipPathUnits="objectBoundingBox">
+        <path d="M0.11,0.43 A0.39,0.39 0 0 1 0.89,0.43 L0.89,0.86 Q0.89,0.985 0.76,0.985
+                 C0.70,0.985 0.68,0.905 0.63,0.905 C0.58,0.905 0.56,0.985 0.5,0.985
+                 C0.44,0.985 0.42,0.905 0.37,0.905 C0.32,0.905 0.30,0.985 0.24,0.985 Q0.11,0.985 0.11,0.86 Z" />
+      </clipPath>
+    </svg>
   );
 }
 
