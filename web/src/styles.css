@@ -15,6 +15,7 @@
   --agent-search: #3b5c9e;
   --agent-code: #8a5a12;
   --agent-docs: #7a3e6b;
+  --agent-deep: #3f4a55;
   --code-bg: #f3f6f2;
   --focus: #1f8f7f;
   --sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -40,6 +41,7 @@
     --agent-search: #7f9be0;
     --agent-code: #d9a54a;
     --agent-docs: #d08bc0;
+    --agent-deep: #b4c0cb;
     --code-bg: #101614;
     --focus: #7fd8c9;
     color-scheme: dark;
@@ -396,3 +398,50 @@ button { cursor: pointer; }
 .attachment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; }
 .attachment-pages { color: var(--faint); font-size: 12px; white-space: nowrap; }
 .attachments .icon-button { width: 22px; height: 22px; border-radius: 50%; }
+
+/* --- Deep mode: the plan card a run shows in the conversation --- */
+.run-card {
+  margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface);
+}
+.run-card.plan_ready, .run-card.awaiting_approval { border-color: var(--accent); }
+.run-head { display: flex; align-items: center; gap: 8px; }
+.run-head h3 { margin: 0; font-size: 15px; font-weight: 600; }
+.run-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: pulse 1.2s infinite ease-in-out; }
+.run-summary { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+.run-steps { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.run-step { display: grid; grid-template-columns: 20px 1fr; gap: 8px; font-size: 14px; }
+.run-step-mark {
+  width: 18px; height: 18px; margin-top: 1px; border-radius: 50%; border: 1.5px solid var(--line);
+  display: grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--accent-ink);
+}
+.run-step.completed .run-step-mark { background: var(--accent); border-color: var(--accent); }
+.run-step.failed .run-step-mark, .run-step.rejected .run-step-mark { background: var(--danger); border-color: var(--danger); }
+.run-step.awaiting_approval .run-step-mark { border-color: var(--accent); color: var(--accent); }
+.run-step.running .run-step-mark { border-color: var(--accent); border-top-color: transparent; animation: spin 0.9s linear infinite; }
+.run-step.pending .run-step-line { color: var(--muted); }
+.run-step-line, .run-step-result, .run-step-error { margin: 0; }
+.run-step-tool {
+  display: inline-block; margin-right: 4px; padding: 0 6px; border-radius: 5px; background: var(--sunken);
+  color: var(--muted); font-size: 12px; font-weight: 600;
+}
+.run-step-result { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.run-step-error { color: var(--danger); font-size: 13px; margin-top: 2px; }
+.run-details { margin-top: 10px; }
+.run-details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.run-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.run-actions button {
+  border: 1px solid var(--line); border-radius: 9px; padding: 7px 14px; background: var(--surface); color: var(--ink);
+  font-weight: 500;
+}
+.run-actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.run-actions button:disabled { opacity: 0.6; }
+.run-note { margin: 10px 0 0; color: var(--muted); font-size: 13px; }
+.run-note.failed { color: var(--danger); }
+.run-approval { margin-top: 12px; }
+.run-email-subject { margin: 8px 0 4px; font-weight: 600; font-size: 14px; }
+.run-email-body {
+  margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 8px; background: var(--code-bg);
+  border: 1px solid var(--line); font: 12px/1.5 var(--mono); white-space: pre-wrap;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .run-pulse, .run-step.running .run-step-mark { animation: none; } }

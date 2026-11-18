@@ -167,9 +167,10 @@ class ChatMessage(Base):
     content: Mapped[str] = mapped_column(Text)
     agent: Mapped[str | None] = mapped_column(Text)  # which agent answered
     model: Mapped[str | None] = mapped_column(Text)  # which model in the chain answered
-    status: Mapped[str] = mapped_column(Text)  # complete | partial (stopped or broke mid-reply) | failed
+    status: Mapped[str] = mapped_column(Text)  # complete | partial (stopped or broke mid-reply) | failed | running
     sources: Mapped[list | None] = mapped_column(JSONB)  # [{title, url}] the reply cites as [1], [2], ...
     activity: Mapped[list | None] = mapped_column(JSONB)  # the Code agent's tool steps [{tool, target, ok, detail}]
+    run_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))  # a Deep mode run
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
 

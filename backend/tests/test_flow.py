@@ -22,7 +22,7 @@ GOAL = "I want Sony WH-1000XM5 headphones; find the best deal and email me"
 TEAM = ["agent.research", "agent.price", "agent.specs", "agent.review", "agent.critic", "agent.decision"]
 
 
-def plan(goal=None, tools=None, requirements=None):
+def plan(goal=None, tools=None, requirements=None, conversation=""):
     after = {"agent.research": [], "agent.specs": ["s2"], "agent.review": ["s2"],
              "agent.critic": ["s2", "s3", "s4"], "agent.decision": ["s5"]}
     return PlanSchema.model_validate({
@@ -158,7 +158,9 @@ def test_complete_run_pauses_twice_and_sends_once(db):
     approval = db.execute(select(AuditEvent).where(AuditEvent.run_id == run_id,
                                                    AuditEvent.event_type == "APPROVAL_REQUESTED")).scalar_one()
     # The operator sees what the email is built from: everything upstream of the email step.
-    assert approval.payload["input"] == dict(zip(TEAM, (research, price, specs, review, critic, decision)))
+    shown = {k: v for k, v in approval.payload["input"].items() if k != "_steps"}
+    assert shown == dict(zip(TEAM, (research, price, specs, review, critic, decision)))
+    assert [s["tool"] for s in approval.payload["input"]["_steps"]] == TEAM  # every upstream step, in plan order
     assert emails(db, run_id) == 0
 
     approved = decide(run_id, "approve")
@@ -251,7 +253,7 @@ def test_tool_failing_every_attempt_fails_the_run(db, monkeypatch):
 
 
 def test_planning_error_is_persisted(db, monkeypatch):
-    def fail(goal, tools, requirements):
+    def fail(goal, tools, requirements, conversation=""):
         raise ConnectionError("Ollama model missing or timed out")
 
     monkeypatch.setattr(graph_module, "call_llm", fail)

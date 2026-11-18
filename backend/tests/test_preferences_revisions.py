@@ -93,7 +93,7 @@ def test_confirmed_revision_planner_uses_authoritative_snapshot(db, monkeypatch)
     child_id = uuid.UUID(client.post(f"/api/v1/runs/{run.id}/revisions/{proposal['id']}/decision",
         json={"expected_version": run.state_version, "decision": "confirm"}).json()["child_run_id"])
     observed = []
-    def fake_plan(goal, tools, requirements):
+    def fake_plan(goal, tools, requirements, conversation=""):
         observed.append(requirements)
         assert "notify.email" not in tools
         return PlanSchema.model_validate({"summary": "Updated research", "steps": [{"id": "research",

@@ -9,13 +9,16 @@ reply streams back as Server-Sent Events, and the reply is saved with its source
     search_agent.py   answers from the web with numbered citations
     code_agent.py     writes and runs code in a loop with tools
     document_agent.py answers questions about the chat's PDFs, citing pages
+    deep_agent.py     Deep mode: starts a planner run from the chat and writes its outcome back
+    skills.py         the agents above as steps a Deep mode plan can use, plus the final write-up
     workspace.py      the code agent's files and the Docker sandbox that runs commands
     documents.py      the docs agent's PDFs: reading, splitting, embedding and searching them
     chats.py          HTTP: conversations, messages and the streamed reply
     files.py          HTTP: the code agent's workspace files and the attached documents
 
-The model chain every agent calls is app/llm.py. The shopping research pipeline at /research (app/graph.py,
-app/agents.py, app/tools.py) is separate and older.
+The model chain every agent calls is app/llm.py. Deep mode runs on the planner engine of the research pipeline
+(app/graph.py plans and runs steps, app/worker.py drives runs, app/tools.py holds the shopping team's tools and adds
+the skills); the research page at /research uses that engine with the shopping team only.
 """
 from fastapi import APIRouter
 

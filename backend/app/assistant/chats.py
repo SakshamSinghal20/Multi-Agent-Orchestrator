@@ -15,7 +15,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
 
-from app.assistant import documents, registry
+from app.assistant import deep_agent, documents, registry
 from app.assistant.base import Event, ReplyError, recent
 from app.assistant.workspace import Workspace
 from app.auth import current_owner, enforce_message_limit
@@ -53,7 +53,7 @@ def chat_out(chat):
 def message_out(message):
     return {"id": str(message.id), "role": message.role, "content": message.content, "agent": message.agent,
             "model": message.model, "status": message.status, "sources": message.sources,
-            "activity": message.activity,
+            "activity": message.activity, "run_id": str(message.run_id) if message.run_id else None,
             "created_at": message.created_at.isoformat()}
 
 
@@ -86,8 +86,9 @@ def create_chat(body: ChatIn | None = None):
 def get_chat(chat_id: uuid.UUID):
     with SessionLocal() as db:
         chat = owned(db, chat_id)
-        messages = db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat_id)
-                              .order_by(ChatMessage.created_at, ChatMessage.role.desc()))
+        messages = list(db.scalars(select(ChatMessage).where(ChatMessage.chat_id == chat_id)
+                                   .order_by(ChatMessage.created_at, ChatMessage.role.desc())))
+        deep_agent.settle(db, messages)
         return {**chat_out(chat), "messages": [message_out(m) for m in messages]}
 
 
@@ -153,7 +154,7 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
     agent = registry.route(body.content, body.agent, past, previous, chat_id)
 
     def events():
-        parts, model, sources, activity, status, error = [], None, None, [], "streaming", None
+        parts, model, sources, activity, run_id, status, error = [], None, None, [], None, "streaming", None
         yield sse("start", {"agent": agent, "user_message": user_out})
         try:
             for item in registry.AGENTS[agent].reply(past, body.content, chat_id):
@@ -162,12 +163,14 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
                         sources = item.data["sources"]
                     elif item.name == "activity":
                         activity.append(item.data)
+                    elif item.name == "run":
+                        run_id = uuid.UUID(item.data["run_id"])
                     yield sse(item.name, item.data)
                     continue
                 model, text = item
                 parts.append(text)
                 yield sse("token", {"text": text})
-            status = "complete"
+            status = "running" if run_id else "complete"
         except Exception as exc:
             log.exception("reply failed in chat %s", chat_id)
             status, error = ("partial" if parts else "failed"), failure_text(exc)
@@ -177,11 +180,11 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
             with SessionLocal() as db:
                 saved = ChatMessage(chat_id=chat_id, role="assistant", content="".join(parts), agent=agent,
                                     model=model, status=status, sources=sources,
-                                    activity=activity or None)
+                                    activity=activity or None, run_id=run_id)
                 db.add(saved)
                 db.execute(Chat.__table__.update().where(Chat.id == chat_id).values(updated_at=func.now()))
                 db.commit()
-        yield sse("done" if status == "complete" else "error", {"message": message_out(saved), "error": error})
+        yield sse("done" if status in ("complete", "running") else "error", {"message": message_out(saved), "error": error})
 
     return StreamingResponse(events(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

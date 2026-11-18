@@ -3,9 +3,6 @@
 import re
 import smtplib
 import statistics
-import uuid
-from collections.abc import Callable
-from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.message import EmailMessage
 from typing import Literal
@@ -19,37 +16,14 @@ from app.reuse import brand_matches
 from app.config import settings
 from app.constraints import email_allowed
 from app.db import Notification, Run, SessionLocal, Step, ToolRegistry
+from app.assistant.skills import SKILLS
+from app.tooling import Call, NonRetryableToolError, Tool  # noqa: F401  (re-exported: the research code imports them from here)
 from app.evidence import product_identity, resolve_product_ids
 from app.runtime import cached, bounded_map, measure
 
 
-class NonRetryableToolError(ValueError):
-    """Repeating this operation cannot safely recover it."""
-
-
 class DeliveryUncertain(NonRetryableToolError, RuntimeError):
     """SMTP may have accepted the message. An operator must reconcile delivery."""
-
-
-@dataclass(frozen=True)
-class Call:
-    """Which step is calling a tool. step_id is the idempotency key for side effects, so a retry repeats nothing.
-    input is {tool: result} of every completed step upstream of this one; requirements are the plan's."""
-    run_id: uuid.UUID
-    step_id: uuid.UUID
-    input: dict = field(default_factory=dict)
-    requirements: dict | None = None
-
-
-@dataclass(frozen=True)
-class Tool:
-    name: str
-    description: str
-    args_model: type[BaseModel]
-    result_model: type[BaseModel]
-    fn: Callable[[BaseModel, Call], BaseModel]
-    requires_approval: bool = False  # the run pauses for the operator before this tool runs
-    input_from: tuple[str, ...] = ()  # tools whose results this one needs; the step must come after them
 
 
 # --- searching the stores: what the research and price agents build on ---
@@ -410,6 +384,11 @@ TOOLS: dict[str, Tool] = {tool.name: tool for tool in [
     Tool("notify.email", "Emails the operator the recommendation: the pick and why, runners-up and the critic's issues.",
          EmailArgs, EmailResult, send_email, requires_approval=True, input_from=("agent.decision",)),
 ]}
+
+
+# The assistant's skills (web research, documents, code, the final write-up) are tools too, so a Deep mode plan can
+# mix them with the shopping team. graph.planner drops them for runs from the research page.
+TOOLS.update(SKILLS)
 
 
 def sync_registry() -> None:

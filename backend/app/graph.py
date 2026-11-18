@@ -3,6 +3,7 @@ A tool that requires approval pauses the run again before it runs. Both pauses a
 the operator's decision to runs.status, and the worker resumes the graph."""
 
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -17,6 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
 from app.agents import extract_requirements
+from app.assistant import skills
 from app.llm import ask_llm, prompt
 from app.config import settings
 from app.constraints import constrain_requirements, explicit_budget
@@ -56,9 +58,10 @@ def tool_catalog(tools: dict[str, Tool]) -> str:
     )
 
 
-def call_llm(goal: str, tools: dict[str, Tool], requirements: Requirements) -> Plan:
+def call_llm(goal: str, tools: dict[str, Tool], requirements: Requirements, conversation: str = "") -> Plan:
     pre = prompt("planner_pre").replace("{tools}", tool_catalog(tools))
-    return ask_llm(Plan, pre, f"Goal:\n{goal}\n\nRequirements (from the requirement agent):\n"
+    earlier = f"The conversation before this goal, for context:\n{conversation}\n\n" if conversation else ""
+    return ask_llm(Plan, pre, f"{earlier}Goal:\n{goal}\n\nRequirements (from the requirement agent):\n"
                               f"{requirements.model_dump_json(exclude={'criteria', 'criteria_error'})}\n\n"
                               f"{prompt('planner_post')}")
 
@@ -142,7 +145,13 @@ def planner(state: State, config: RunnableConfig) -> State:
             tools = active_tools()
             if not requirements.email_allowed:
                 tools.pop("notify.email", None)
-            plan = constrain_plan(call_llm(goal, tools, requirements), requirements)
+            for name in skills.unavailable(context):  # a research-page run plans the shopping team alone
+                tools.pop(name, None)
+            if context.get("chat_id") and not re.search(r"\be-?mail", goal, re.I):
+                tools.pop("notify.email", None)  # a chat gets the answer in the chat; email only when the goal asks
+            plan = constrain_plan(call_llm(goal, tools, requirements, context.get("conversation", "")), requirements)
+            if "notify.email" not in tools:  # the model may add it anyway; it isn't one of this run's tools
+                plan.steps = [step for step in plan.steps if step.tool != "notify.email"]
             errors = validate(plan, tools)
     except Exception as exc:
         errors = [f"{type(exc).__name__}: {exc}"[:1000]]
@@ -193,7 +202,8 @@ def next_step(db, run: Run) -> Step | None:
 
 def step_input(db, step: Step) -> dict:
     """{tool: result} of every completed step upstream of this one (its depends_on, theirs, and so on), so a step
-    sees everything the steps before it found. If two upstream steps ran the same tool, the later one wins."""
+    sees everything the steps before it found. If two upstream steps ran the same tool, the later one wins there;
+    `_steps` lists each of them in plan order, for a tool (the final write-up) that reads them all."""
     plan = {s.step_key: s for s in db.execute(select(Step).where(Step.plan_id == step.plan_id)).scalars()}
     seen, todo = set(), list(step.depends_on)
     while todo:
@@ -202,7 +212,8 @@ def step_input(db, step: Step) -> dict:
             seen.add(key)
             todo += plan[key].depends_on
     upstream = sorted((plan[key] for key in seen if plan[key].status == "COMPLETED"), key=lambda s: s.position)
-    return {s.tool: s.result for s in upstream}
+    return {**{s.tool: s.result for s in upstream},
+            "_steps": [{"key": s.step_key, "tool": s.tool, "purpose": s.summary, "result": s.result} for s in upstream]}
 
 
 def plan_requirements(db, step: Step) -> dict | None:

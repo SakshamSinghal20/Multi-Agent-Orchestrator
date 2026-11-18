@@ -41,6 +41,11 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   const refreshFiles = useCallback((id: string) => {
     api<FileEntry[]>(`/chats/${id}/files`).then((list) => active.current === id && setFiles(list)).catch(fail);
   }, [fail]);
+  /** The open chat's messages again: a Deep mode run that just ended has written its answer into one. */
+  const reloadMessages = useCallback(() => {
+    const id = active.current;
+    if (id) api<ChatDetail>(`/chats/${id}`).then((chat) => active.current === id && setMessages(chat.messages)).catch(fail);
+  }, [fail]);
   const refreshDocuments = useCallback((id: string) => {
     api<DocumentInfo[]>(`/chats/${id}/documents`).then((list) => active.current === id && setDocuments(list)).catch(fail);
   }, [fail]);
@@ -146,7 +151,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         } else if (event.event === "token") {
           liveText.current += event.data.text;
           setLive((l) => l && { ...l, text: liveText.current });
-        } else {
+        } else if (event.event === "done" || event.event === "error") {  // "run" needs nothing: the saved message shows it
           const { message, error } = event.data;
           setMessages((list) => [...list, message]);
           if (error) setErrors((all) => ({ ...all, [message.id]: error }));
@@ -158,7 +163,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         if (started && active.current) {
           setMessages((list) => [...list, { id: `stopped-${Date.now()}`, role: "assistant", content: liveText.current,
             agent: null, model: null, status: liveText.current ? "partial" : "failed", sources: liveSources.current,
-            activity: liveActivity.current, created_at: "" }]);
+            activity: liveActivity.current, run_id: null, created_at: "" }]);
         }
       } else {
         if (!started) setDraft(text);  // nothing was saved, so the question goes back into the box
@@ -199,7 +204,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
             </button>
           )}
         </header>
-        <Transcript messages={messages} live={live} errors={errors} onPick={send} />
+        <Transcript messages={messages} live={live} errors={errors} onPick={send} onRunFinished={reloadMessages} />
         <div className="composer-wrap">
           {notice && <p className="notice" role="alert">{notice}</p>}
           <Attachments documents={documents} uploading={uploading} onRemove={removeDocument} />

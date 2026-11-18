@@ -71,6 +71,10 @@ def transition(
         append_event(db, run.id, event_type, actor, {
             **(payload or {}), "from": current.value, "to": to.value, "version": run.state_version,
         })
+        if not TRANSITIONS[to] and (run.context or {}).get("chat_id"):
+            # A Deep mode run from a chat: its outcome goes into its chat message with this last status change.
+            from app.assistant.deep_agent import deliver  # imported here: the assistant builds on this module
+            deliver(db, run)
         if commit:
             db.commit()
     except Exception:

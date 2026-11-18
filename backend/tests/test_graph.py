@@ -22,7 +22,7 @@ def graph():
 
 
 def fake_llm(monkeypatch, plan: dict | Exception):
-    def call_llm(goal, tools, requirements):
+    def call_llm(goal, tools, requirements, conversation=""):
         if isinstance(plan, Exception):
             raise plan
         return Plan.model_validate(plan)
@@ -105,13 +105,14 @@ def test_registry_follows_code_and_switches_tools_off(db, graph, monkeypatch):
         assert rows[name].argument_schema == tool.args_model.model_json_schema()
         assert rows[name].requires_approval == tool.requires_approval
     offered = []
-    monkeypatch.setattr(graph_module, "call_llm", lambda goal, tools, requirements: offered.append(set(tools)) or Plan.model_validate(TWO_STEPS))
+    monkeypatch.setattr(graph_module, "call_llm", lambda goal, tools, requirements, conversation="": offered.append(set(tools)) or Plan.model_validate(TWO_STEPS))
     rows["notify.email"].active = False
     db.commit()
     try:
         assert "notify.email" not in active_tools()
         plan_run(db, graph)
-        assert offered == [set(TOOLS) - {"notify.email"}]
+        # A run from the research page (no chat) is offered the shopping team only, never the assistant's skills.
+        assert offered == [{name for name in TOOLS if name.startswith("agent.")}]
     finally:
         rows["notify.email"].active = True
         db.commit()

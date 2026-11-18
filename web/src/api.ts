@@ -18,12 +18,26 @@ export type Message = {
   content: string;
   agent: string | null;
   model: string | null;
-  status: "complete" | "partial" | "failed";
+  status: "complete" | "partial" | "failed" | "running";
   sources: Source[] | null;
   activity: Step[] | null;
+  run_id: string | null;  // a Deep mode run; its answer replaces the content when it ends
   created_at: string;
 };
 export type ChatDetail = ChatSummary & { messages: Message[] };
+
+// --- Deep mode: a run of the planner, from the run API the research page also uses ---
+
+export type RunStatus = "CREATED" | "PLANNING" | "PLAN_READY" | "EXECUTING" | "AWAITING_APPROVAL" | "COMPLETED"
+  | "PLANNING_FAILED" | "EXECUTION_FAILED" | "REJECTED" | "ABORTED";
+export type RunInfo = { id: string; goal: string; status: RunStatus; state_version: number; error: string | null };
+export type PlanStepInfo = {
+  id: string; position: number; step_key: string; summary: string; tool: string;
+  status: "PENDING" | "AWAITING_APPROVAL" | "COMPLETED" | "FAILED" | "REJECTED";
+  result: Record<string, unknown> | null; error: string | null;
+};
+export type PlanInfo = { summary: string; steps: PlanStepInfo[] };
+export type EmailPreview = { to: string; subject: string; body: string; digest: string };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -71,6 +85,7 @@ export type StreamEvent =
   | { event: "status"; data: { text: string } }
   | { event: "sources"; data: { sources: Source[] } }
   | { event: "activity"; data: Step }
+  | { event: "run"; data: { run_id: string } }
   | { event: "token"; data: { text: string } }
   | { event: "done" | "error"; data: { message: Message; error: string | null } };
 

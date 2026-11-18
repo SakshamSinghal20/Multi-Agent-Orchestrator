@@ -33,6 +33,7 @@ class Agent:
     # What the router should know about this agent in a given chat (the Docs agent: which documents are attached).
     # Returning None takes the agent out of the router's choices for that chat; no function means always offered.
     context: Callable[[uuid.UUID], str | None] | None = None
+    routable: bool = True  # False: only the user picks it (Deep mode runs need their confirmation)
 
 
 def today() -> str:

@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef } from "react";
 import { Message, Source, Step } from "./api";
 import Markdown, { citedNumbers } from "./Markdown";
 import { AgentMark } from "./marks";
+import RunCard from "./RunCard";
 
 /** The reply while it streams in, before it's saved. */
 export type Live = {
@@ -15,8 +16,9 @@ const SUGGESTIONS = [
   "Compare SQL and NoSQL databases for a small web app",
 ];
 
-export default function Transcript({ messages, live, errors, onPick }: {
+export default function Transcript({ messages, live, errors, onPick, onRunFinished }: {
   messages: Message[]; live: Live | null; errors: Record<string, string>; onPick: (text: string) => void;
+  onRunFinished: () => void;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -45,7 +47,7 @@ export default function Transcript({ messages, live, errors, onPick }: {
       <div className="column">
         {messages.map((m) => m.role === "user"
           ? <UserTurn key={m.id} text={m.content} />
-          : <AssistantTurn key={m.id} message={m} error={errors[m.id]} />)}
+          : <AssistantTurn key={m.id} message={m} error={errors[m.id]} onRunFinished={onRunFinished} />)}
         {live?.question && <UserTurn text={live.question} />}
         {live && <AssistantTurn live={live} />}
       </div>
@@ -57,7 +59,9 @@ function UserTurn({ text }: { text: string }) {
   return <div className="turn user"><p>{text}</p></div>;
 }
 
-function AssistantTurn({ message, live, error }: { message?: Message; live?: Live; error?: string }) {
+function AssistantTurn({ message, live, error, onRunFinished }: {
+  message?: Message; live?: Live; error?: string; onRunFinished?: () => void;
+}) {
   const agent = message?.agent ?? live?.agent ?? null;
   const text = message?.content ?? live?.text ?? "";
   const model = message?.model?.split(":").slice(1).join(":");
@@ -70,13 +74,16 @@ function AssistantTurn({ message, live, error }: { message?: Message; live?: Liv
         <span className="agent-name">{agent ? agent[0].toUpperCase() + agent.slice(1) : "Choosing an agent"}</span>
         {model && <span className="model" title={message?.model ?? ""}>{model}</span>}
       </div>
+      {message?.run_id && (
+        <RunCard runId={message.run_id} waiting={message.status === "running"} onFinished={onRunFinished ?? (() => {})} />
+      )}
       {activity.length > 0 && <Activity steps={activity} />}
       {text
         ? <Markdown text={text} sources={sources} />
         : live && <p className="thinking"><span /><span /><span /> {live.status ?? "Thinking"}</p>}
       {sources.length > 0 && <Sources sources={sources} text={text} live={!!live} />}
-      {message?.status === "partial" && <p className="turn-note">{error ?? "Stopped before the reply finished."}</p>}
-      {message?.status === "failed" && <p className="turn-note failed">{error ?? "This reply failed. Send the message again."}</p>}
+      {message?.status === "partial" && !message.run_id && <p className="turn-note">{error ?? "Stopped before the reply finished."}</p>}
+      {message?.status === "failed" && !message.run_id && <p className="turn-note failed">{error ?? "This reply failed. Send the message again."}</p>}
     </article>
   );
 }
