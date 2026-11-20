@@ -1,6 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from "react";
-import { FileContent, FileEntry, api, filePath } from "./api";
-import Markdown from "./Markdown";
+import { FileContent, FileEntry, api, filePath } from "../../lib/api";
+import Markdown from "../../components/Markdown";
 import { canPreview } from "./previewSetup";
 
 const Preview = lazy(() => import("./Preview"));

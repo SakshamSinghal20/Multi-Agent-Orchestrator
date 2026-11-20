@@ -1,6 +1,6 @@
 import { FormEvent, ReactNode, useState } from "react";
-import { Account, ChatSummary, api, json } from "./api";
-import { Logo } from "./marks";
+import { Account, ChatSummary, api, json } from "../../lib/api";
+import { Logo } from "../../components/marks";
 
 function group(chats: ChatSummary[]) {
   const today = new Date().setHours(0, 0, 0, 0);

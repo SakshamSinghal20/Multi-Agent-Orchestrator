@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { api, json, Project } from "./api";
+import { api, json, Project } from "../../lib/api";
 
 type Props = {
   projects: Project[];

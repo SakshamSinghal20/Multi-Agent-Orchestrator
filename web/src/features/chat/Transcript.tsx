@@ -1,10 +1,10 @@
 // The conversation: its messages, the reply streaming in, and what each reply carries (sources, the Code agent's steps).
 import { useLayoutEffect, useRef } from "react";
-import { Message, Source, Step, replyPdfUrl } from "./api";
-import Markdown, { citedNumbers } from "./Markdown";
-import { AgentMark, agentName } from "./marks";
-import RunCard from "./RunCard";
-import ReplyEditor from "./ReplyEditor";
+import { Message, Source, Step, replyPdfUrl } from "../../lib/api";
+import Markdown, { citedNumbers } from "../../components/Markdown";
+import { AgentMark, agentName } from "../../components/marks";
+import RunCard from "../research/RunCard";
+import ReplyEditor from "../documents/ReplyEditor";
 
 /** The reply while it streams in, before it's saved. */
 export type Live = {

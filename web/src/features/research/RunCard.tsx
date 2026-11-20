@@ -1,7 +1,7 @@
 // A Deep mode run in the conversation: its plan, which you confirm or reject, then each step's progress while the
 // worker runs it. It polls the run until it ends, then asks the chat to reload so the answer appears under it.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { EmailPreview, PlanInfo, PlanStepInfo, RunInfo, RunStatus, api, json } from "./api";
+import { EmailPreview, PlanInfo, PlanStepInfo, RunInfo, RunStatus, api, json } from "../../lib/api";
 
 const FINISHED: RunStatus[] = ["COMPLETED", "PLANNING_FAILED", "EXECUTION_FAILED", "REJECTED", "ABORTED"];
 const HAS_PLAN: RunStatus[] = ["PLAN_READY", "EXECUTING", "AWAITING_APPROVAL", "COMPLETED", "EXECUTION_FAILED",

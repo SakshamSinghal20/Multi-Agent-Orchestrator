@@ -1,7 +1,7 @@
 // The message box and the agent picker under the conversation.
 import { KeyboardEvent, useLayoutEffect, useRef } from "react";
-import { AgentInfo } from "./api";
-import { AgentMark } from "./marks";
+import { AgentInfo } from "../../lib/api";
+import { AgentMark } from "../../components/marks";
 
 export default function Composer({ agents, agent, onAgent, draft, onDraft, busy, onSend, onStop, onAttach }: {
   agents: AgentInfo[]; agent: string; onAgent: (id: string) => void; draft: string; onDraft: (text: string) => void;

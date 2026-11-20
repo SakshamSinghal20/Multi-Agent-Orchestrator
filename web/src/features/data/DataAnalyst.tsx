@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, json } from "./api";
+import { api, json } from "../../lib/api";
 import "./data-analyst.css";
 
 type Data = { name: string; columns: string[]; preview: string[][]; row_count: number };

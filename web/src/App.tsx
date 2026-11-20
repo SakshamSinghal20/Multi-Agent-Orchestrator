@@ -2,11 +2,11 @@
 // new chat and /chat/<id> for a saved one. A signed-out visit to a chat goes to /login and comes back afterwards.
 import { useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams } from "react-router";
-import { Account, ApiError, AuthConfig, api } from "./api";
-import AuthScreen from "./AuthScreen";
-import ChatScreen from "./ChatScreen";
-import Landing from "./Landing";
-import { Logo } from "./marks";
+import { Account, ApiError, AuthConfig, api } from "./lib/api";
+import AuthScreen from "./features/auth/AuthScreen";
+import ChatScreen from "./features/chat/ChatScreen";
+import Landing from "./features/landing/Landing";
+import { Logo } from "./components/marks";
 
 /** Where to go after signing in: the page that sent you to /login, if it's one of this app's chat pages. */
 function afterSignIn(next: string | null) {

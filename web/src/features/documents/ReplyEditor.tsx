@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { api, ApiError, json, Source } from "./api";
+import { api, ApiError, json, Source } from "../../lib/api";
 import "./editing.css";
-import Markdown from "./Markdown";
+import Markdown from "../../components/Markdown";
 
 type Proposal = { section: number; instruction: string; before: string; after: string; sources?: Source[] };
 type Revision = Proposal & { decision: "accept" | "reject"; date: string };

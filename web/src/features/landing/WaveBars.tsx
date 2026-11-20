@@ -2,7 +2,6 @@
 // swelling and settling on a 55-second loop. Drawn on a plain 2D canvas in the app's accent colour, so it needs no
 // WebGL or animation library. With reduced motion it draws one still frame.
 import { useEffect, useRef } from "react";
-import { currentTheme } from "./theme";
 
 type Key = { time: number; gain: number; frequency: number; waveLength: number };
 
@@ -78,14 +77,12 @@ export default function WaveBars({ className }: { className?: string }) {
       const step = (span - BAR_WIDTH) / (count - 1);
       const scale = (height * COVERAGE) / MAX_GAIN;
       const base = height - (width < 768 ? 16 : 32);
-      // Overlapping bars brighten on a dark page and deepen on a light one, as glow does in each.
-      const dark = currentTheme() === "dark";
-      ctx.globalCompositeOperation = dark ? "lighter" : "multiply";
+      ctx.globalCompositeOperation = "lighter";
       ctx.fillStyle = colour;
       const time = reduced.matches ? STILL_AT : clock % LOOP;
       for (const [keys, phase, alpha] of [[FRONT, phaseFront, 0.34], [BACK, phaseBack, 0.24]] as const) {
         const wave = sample(keys, time);
-        ctx.globalAlpha = dark ? alpha : alpha * 0.8;
+        ctx.globalAlpha = alpha;
         ctx.beginPath();
         for (let i = 0; i < count; i++) {
           const t = i / (count - 1);
@@ -114,10 +111,6 @@ export default function WaveBars({ className }: { className?: string }) {
         frame = requestAnimationFrame(tick);
       }
     };
-    const restyle = () => {
-      readColour();
-      draw();
-    };
 
     readColour();
     resize();
@@ -128,13 +121,10 @@ export default function WaveBars({ className }: { className?: string }) {
     });
     observer.observe(canvas);
     reduced.addEventListener("change", start);
-    const themeWatch = new MutationObserver(restyle);  // the theme switch changes <html data-theme>
-    themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     return () => {
       cancelAnimationFrame(frame);
       observer.disconnect();
       reduced.removeEventListener("change", start);
-      themeWatch.disconnect();
     };
   }, []);
 

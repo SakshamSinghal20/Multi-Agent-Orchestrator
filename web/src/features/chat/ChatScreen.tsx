@@ -1,5 +1,5 @@
-import DataAnalyst from "./DataAnalyst";
-import WarpGradient from "./components/ui/warp-gradient";
+import DataAnalyst from "../data/DataAnalyst";
+import WarpGradient from "../../components/ui/warp-gradient";
 // The signed-in screen: the chat list, the open conversation, and the Code agent's files beside it. It owns the state
 // and sending a message; Transcript shows the messages and Composer takes the next one.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -7,12 +7,12 @@ import { useNavigate, useParams } from "react-router";
 import {
   Account, AgentInfo, ApiError, ChatDetail, ChatSummary, DocumentInfo, FileEntry, Message, Project, Source, Step, api,
   attachDocument, attachTable, json, sendMessage,
-} from "./api";
+} from "../../lib/api";
 import Attachments from "./Attachments";
 import Composer from "./Composer";
-import FilesPanel from "./FilesPanel";
+import FilesPanel from "../workspace/FilesPanel";
 import Sidebar from "./Sidebar";
-import ProjectPicker from "./ProjectPicker";
+import ProjectPicker from "../projects/ProjectPicker";
 import Transcript, { Live } from "./Transcript";
 
 const CHAT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

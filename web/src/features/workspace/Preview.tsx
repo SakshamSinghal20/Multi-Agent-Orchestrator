@@ -1,8 +1,7 @@
 import { SandpackLayout, SandpackPreview, SandpackProvider } from "@codesandbox/sandpack-react";
 import { useEffect, useState } from "react";
-import { FileContent, FileEntry, api, filePath } from "./api";
+import { FileContent, FileEntry, api, filePath } from "../../lib/api";
 import { PreviewSetup, previewSetup } from "./previewSetup";
-import { useTheme } from "./theme";
 
 const MAX_BYTES = 2_000_000;
 
@@ -10,7 +9,6 @@ const MAX_BYTES = 2_000_000;
  * by CodeSandbox, which also fetches any npm packages they import. */
 export default function Preview({ chatId, files }: { chatId: string; files: FileEntry[] }) {
   const [setup, setSetup] = useState<PreviewSetup | null>(null);
-  const theme = useTheme();
 
   useEffect(() => {
     let current = true;
@@ -28,7 +26,7 @@ export default function Preview({ chatId, files }: { chatId: string; files: File
   if (!setup) return <p className="preview-note">Loading the files…</p>;
   if ("error" in setup) return <p className="preview-note">{setup.error}</p>;
   return (
-    <SandpackProvider template={setup.template} files={setup.files} customSetup={setup.customSetup} theme={theme}>
+    <SandpackProvider template={setup.template} files={setup.files} customSetup={setup.customSetup} theme="dark">
       <SandpackLayout className="preview-layout">
         <SandpackPreview showOpenInCodeSandbox={false} showRefreshButton style={{ height: "100%" }} />
       </SandpackLayout>

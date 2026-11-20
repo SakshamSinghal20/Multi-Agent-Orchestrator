@@ -2,7 +2,7 @@ import { ComponentProps, isValidElement, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import rehypeHighlight from "rehype-highlight";
 import remarkGfm from "remark-gfm";
-import { Source } from "./api";
+import { Source } from "../lib/api";
 
 const CITE = "cite:";
 

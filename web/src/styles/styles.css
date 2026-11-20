@@ -554,9 +554,6 @@ button { cursor: pointer; }
   .demo-chip, .demo-note { transition: none; }
 }
 
-/* --- the theme switch: in the landing nav, the sign-in screen's corner and the chat list's footer --- */
-.theme-toggle:hover { color: var(--ink); background: var(--sunken); }
-.theme-toggle.corner { position: fixed; top: 16px; right: 16px; z-index: 5; }
 
 /* --- the working beam: a short arc of light travelling round the message box while a reply is being written.
    The ring is a conic gradient cut to the border by a mask; its parent adds the glow, since a filter on the masked

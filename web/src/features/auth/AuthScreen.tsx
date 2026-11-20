@@ -1,6 +1,6 @@
 import { FormEvent, useState } from "react";
-import { Account, AuthConfig, api, json } from "./api";
-import { Logo } from "./marks";
+import { Account, AuthConfig, api, json } from "../../lib/api";
+import { Logo } from "../../components/marks";
 
 // The tab follows the address (/login or /signup), so either can be linked to; App switches between them.
 export default function AuthScreen({ config, onSignedIn, mode, onMode, googleFailed = false, onBack }: {

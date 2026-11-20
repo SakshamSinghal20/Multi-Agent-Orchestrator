@@ -1,6 +1,6 @@
 // What's attached to the open chat, above the message box: PDFs for the Docs agent (removable) and tables for the
 // Data agent (opening one shows the spreadsheet analyst), with the file being read while it uploads.
-import { DocumentInfo } from "./api";
+import { DocumentInfo } from "../../lib/api";
 
 /** A saved table's name without the fingerprint the server adds: "sales-3f2a9c1b7d4e.csv" -> "sales.csv". */
 export function tableLabel(name: string) {

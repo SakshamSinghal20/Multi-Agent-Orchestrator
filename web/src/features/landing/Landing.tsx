@@ -1,7 +1,7 @@
 // What a signed-out visitor sees: what the assistant does, a demo of the message box that plays by itself (typing a
 // request, then lighting up the agent the router would hand it to), and the way in. Nothing here takes input.
 import { useEffect, useState } from "react";
-import { AgentMark, Logo } from "./marks";
+import { AgentMark, Logo } from "../../components/marks";
 import WaveBars from "./WaveBars";
 
 const AGENTS = [
