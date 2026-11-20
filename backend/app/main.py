@@ -28,7 +28,7 @@ from app.assistant.editing import router as editing_router
 from app.research_history import router as history_router
 
 ROOT = Path(__file__).resolve().parents[2]
-WEB_DIR = ROOT / "frontend"  # the research page (deep mode), served at /research
+WEB_DIR = ROOT / "research"  # the research page (deep mode), served at /research
 APP_DIR = ROOT / "web" / "dist"  # the React app, built by `npm run build` in web/
 
 app = FastAPI(title="Multi-Agent Task Orchestrator", version="0.1.0")

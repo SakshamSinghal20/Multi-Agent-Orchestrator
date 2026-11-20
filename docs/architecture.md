@@ -79,7 +79,7 @@ sequenceDiagram
 
 ### 1. The browser sends the message
 
-`send()` in `web/src/ChatScreen.tsx` creates the chat if there isn't one yet (`ensureChat()`, which also changes the address to `/chat/<id>`). It then calls `sendMessage()` in `web/src/api.ts`. That function POSTs `{ content, agent }` and reads the response as a stream. `agent` is `"auto"` unless the user picked an agent chip in the composer.
+`send()` in `web/src/features/chat/ChatScreen.tsx` creates the chat if there isn't one yet (`ensureChat()`, which also changes the address to `/chat/<id>`). It then calls `sendMessage()` in `web/src/lib/api.ts`. That function POSTs `{ content, agent }` and reads the response as a stream. `agent` is `"auto"` unless the user picked an agent chip in the composer.
 
 The stream is Server-Sent Events: lines of `event: <name>` and `data: <json>`. `parseEvents()` splits them, and `send()` updates the screen for each one:
 

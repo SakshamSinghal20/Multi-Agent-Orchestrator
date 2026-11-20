@@ -26,7 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libatomic1 \
 COPY backend/prompts ./prompts
 COPY backend/migrations ./migrations
 COPY backend/alembic.ini ./alembic.ini
-COPY frontend /app/frontend
+COPY research/index.html /app/research/index.html
 COPY --from=web /web/dist /app/web/dist
 # The Docs agent's embedding model, downloaded at build time so containers never fetch it.
 ENV EMBEDDING_CACHE_DIR=/app/data/models

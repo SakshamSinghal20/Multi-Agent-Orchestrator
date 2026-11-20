@@ -8,9 +8,11 @@ __pycache__/
 *.egg-info/
 .gstack/
 .playwright-mcp/
-frontend/node_modules/
+research/node_modules/
 /backend/eval-results/
 /eval-results/
 web/node_modules/
 web/dist/
 /data/
+/.impeccable/
+/.venv-qa/

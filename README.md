@@ -53,6 +53,8 @@ Existing installations need the updated Python dependencies, the web build, and 
 
 ## Layout
 
+The React source is grouped under `web/src/features/` by feature, with shared UI in `components/`, API calls in `lib/`, and global CSS in `styles/`. Run the dashboard tests with `npm --prefix research test`.
+
 | Folder | Holds |
 |---|---|
 | `backend/` | The Python project: `app/`, `prompts/` (the LLM prompts), `migrations/` (Alembic), `tests/`, `alembic.ini` and `pyproject.toml`. Python commands run from here. |
@@ -60,7 +62,7 @@ Existing installations need the updated Python dependencies, the web build, and 
 | `backend/app/llm.py` | Calling the model chain (`LLM_MODEL` then `LLM_FALLBACKS`); used by the assistant and the research pipeline. |
 | `backend/app/` (the rest) | The API (`main.py`, `auth.py`), the database (`db.py`) and the planner engine Deep mode and the research page share: planner (`graph.py`), shopping agents (`agents.py`), tools (`tooling.py` defines a tool, `tools.py` lists them) and worker (`worker.py`). |
 | `web/` | The React app (Vite, TypeScript) for the assistant: `ChatScreen.tsx` (state and layout), `Transcript.tsx` (messages), `Composer.tsx` (the message box), `FilesPanel.tsx` and `Preview.tsx` (the code agent's files), `Attachments.tsx` (attached PDFs), `RunCard.tsx` (a Deep mode plan), `Landing.tsx` and `WaveBars.tsx` (the landing page), `api.ts` (the backend calls). `npm run build` writes `web/dist/`, which the API serves at `/`. |
-| `frontend/` | `index.html`, the research pipeline's page. The API serves it at `/research`. |
+| `research/` | `index.html`, the research pipeline's page. The API serves it at `/research`. |
 | `infra/` | Config for the compose services (`searxng/settings.yml`) and the code agent's sandbox image (`sandbox/Dockerfile`). |
 | root | `compose.yaml` (Postgres, Mailpit, SearXNG), `.env` / `.env.example`, this README. |
 
