@@ -5,7 +5,7 @@ x-app: &app
   init: true
   env_file: .env
   environment:
-    DATABASE_URL: postgresql+psycopg://orchestrator:local-dev-only@postgres:5432/orchestrator
+    DATABASE_URL: postgresql+psycopg://orchestrator:${POSTGRES_PASSWORD:-local-dev-only}@postgres:5432/orchestrator
     AUTH_MODE: ${AUTH_MODE:-accounts}
     SEARXNG_URL: http://searxng:8080
     OLLAMA_HOST: ${OLLAMA_HOST_DOCKER:-http://host.docker.internal:11434}
@@ -25,7 +25,7 @@ services:
     <<: *app
     restart: unless-stopped
     environment:
-      DATABASE_URL: postgresql+psycopg://orchestrator:local-dev-only@postgres:5432/orchestrator
+      DATABASE_URL: postgresql+psycopg://orchestrator:${POSTGRES_PASSWORD:-local-dev-only}@postgres:5432/orchestrator
       AUTH_MODE: ${AUTH_MODE:-accounts}
       SEARXNG_URL: http://searxng:8080
       OLLAMA_HOST: ${OLLAMA_HOST_DOCKER:-http://host.docker.internal:11434}

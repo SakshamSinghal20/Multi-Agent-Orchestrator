@@ -36,4 +36,5 @@ RUN mkdir -p /app/data/workspaces /app/data/documents && chown -R orchestrator /
 
 USER orchestrator
 EXPOSE 8000
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Trust X-Forwarded-* from any peer: only the proxy can reach 8000 (compose binds it to 127.0.0.1 and the docker network).
+CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

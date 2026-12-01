@@ -1,0 +1,19 @@
+# Production overlay: docker compose -f compose.yaml -f compose.app.yaml -f compose.prod.yaml up -d --build
+# Caddy terminates HTTPS and fetches the certificate for $DOMAIN itself (its A record must point at this server).
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data  # certificates; losing them re-requests from Let's Encrypt, which rate-limits
+    depends_on:
+      - api
+
+volumes:
+  caddy_data:
