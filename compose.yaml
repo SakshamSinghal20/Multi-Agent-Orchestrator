@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: orchestrator
       POSTGRES_USER: orchestrator
-      POSTGRES_PASSWORD: local-dev-only
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-dev-only}
     ports:
       # 5433 on the host so it doesn't clash with a locally installed Postgres on 5432.
       - "127.0.0.1:5433:5432"
