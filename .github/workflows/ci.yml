@@ -25,6 +25,13 @@ jobs:
           cache: pip
           cache-dependency-path: backend/pyproject.toml
       - run: pip install -e "backend[test]"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci && npm run build  # test_api checks the app serves the built pages
+        working-directory: web
       - run: pytest -q
         working-directory: backend
 
