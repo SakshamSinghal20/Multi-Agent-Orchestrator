@@ -1,0 +1,100 @@
+{"id": "router-001", "message": "Explain the difference between a process and a thread.", "label": "chat", "context": "none"}
+{"id": "router-002", "message": "Write a polite email declining a meeting invitation.", "label": "chat", "context": "none"}
+{"id": "router-003", "message": "What is the Pythagorean theorem?", "label": "chat", "context": "none"}
+{"id": "router-004", "message": "Give me five name ideas for a bakery.", "label": "chat", "context": "none"}
+{"id": "router-005", "message": "How do vaccines train the immune system?", "label": "chat", "context": "none"}
+{"id": "router-006", "message": "Summarise the plot of Romeo and Juliet in three lines.", "label": "chat", "context": "none"}
+{"id": "router-007", "message": "What does 'opportunity cost' mean?", "label": "chat", "context": "none"}
+{"id": "router-008", "message": "Translate 'where is the station' into French.", "label": "chat", "context": "none"}
+{"id": "router-009", "message": "Help me structure a 10-minute talk on climate adaptation.", "label": "chat", "context": "none"}
+{"id": "router-010", "message": "Is it better to rent or buy a house? Give me the trade-offs.", "label": "chat", "context": "none"}
+{"id": "router-011", "message": "What's 15% of 4,280?", "label": "chat", "context": "none"}
+{"id": "router-012", "message": "Explain recursion to a 10-year-old.", "label": "chat", "context": "none"}
+{"id": "router-013", "message": "Write a haiku about Mumbai traffic.", "label": "chat", "context": "none"}
+{"id": "router-014", "message": "What are the SOLID principles?", "label": "chat", "context": "none"}
+{"id": "router-015", "message": "Suggest a weekly workout plan for a beginner.", "label": "chat", "context": "none"}
+{"id": "router-016", "message": "How does compound interest work?", "label": "chat", "context": "none"}
+{"id": "router-017", "message": "What is the difference between affect and effect?", "label": "chat", "context": "none"}
+{"id": "router-018", "message": "Rewrite this sentence to sound more formal: we gotta finish this by friday.", "label": "chat", "context": "none"}
+{"id": "router-019", "message": "Why is the sky blue?", "label": "chat", "context": "none"}
+{"id": "router-020", "message": "Brainstorm titles for a blog post about remote work.", "label": "chat", "context": "none"}
+{"id": "router-021", "message": "What is the current repo rate set by the RBI?", "label": "search", "context": "none"}
+{"id": "router-022", "message": "Who won yesterday's IPL match?", "label": "search", "context": "none"}
+{"id": "router-023", "message": "What's the weather in Chennai today?", "label": "search", "context": "none"}
+{"id": "router-024", "message": "What is the latest version of Node.js?", "label": "search", "context": "none"}
+{"id": "router-025", "message": "What is the price of the Samsung Galaxy S26 in India?", "label": "search", "context": "none"}
+{"id": "router-026", "message": "Latest news on the Chandrayaan programme", "label": "search", "context": "none"}
+{"id": "router-027", "message": "When is the next Apple product launch event?", "label": "search", "context": "none"}
+{"id": "router-028", "message": "What is the current USD to INR exchange rate?", "label": "search", "context": "none"}
+{"id": "router-029", "message": "Who is the current Chief Justice of India?", "label": "search", "context": "none"}
+{"id": "router-030", "message": "What are today's top headlines in technology?", "label": "search", "context": "none"}
+{"id": "router-031", "message": "What did the Union Budget announce for startups this year?", "label": "search", "context": "none"}
+{"id": "router-032", "message": "Is there a train strike in Bengaluru this week?", "label": "search", "context": "none"}
+{"id": "router-033", "message": "What's the box office collection of the latest Shah Rukh Khan film?", "label": "search", "context": "none"}
+{"id": "router-034", "message": "Current Sensex level", "label": "search", "context": "none"}
+{"id": "router-035", "message": "What are the opening hours of the National Museum in Delhi this weekend?", "label": "search", "context": "none"}
+{"id": "router-036", "message": "Which team leads the Premier League table right now?", "label": "search", "context": "none"}
+{"id": "router-037", "message": "Has OpenAI released a new model this month?", "label": "search", "context": "none"}
+{"id": "router-038", "message": "What is the petrol price in Pune today?", "label": "search", "context": "none"}
+{"id": "router-039", "message": "What are the new UPI transaction limits announced recently?", "label": "search", "context": "none"}
+{"id": "router-040", "message": "Who won the most recent Nobel Prize in Physics?", "label": "search", "context": "none"}
+{"id": "router-041", "message": "Write a Python script that renames files in a folder by their modification date.", "label": "code", "context": "none"}
+{"id": "router-042", "message": "Build a simple to-do app in React.", "label": "code", "context": "none"}
+{"id": "router-043", "message": "Fix this error: TypeError: 'NoneType' object is not subscriptable in my parser.", "label": "code", "context": "none"}
+{"id": "router-044", "message": "Write a Go program that counts words in a file and run it.", "label": "code", "context": "none"}
+{"id": "router-045", "message": "Create a SQL schema for a library management system and test it with sqlite.", "label": "code", "context": "none"}
+{"id": "router-046", "message": "Implement binary search in Java and test it.", "label": "code", "context": "none"}
+{"id": "router-047", "message": "Write unit tests for a function that validates Indian PAN numbers.", "label": "code", "context": "none"}
+{"id": "router-048", "message": "Make a landing page in HTML and CSS for a coffee shop.", "label": "code", "context": "none"}
+{"id": "router-049", "message": "Write a bash script that backs up a directory into a dated tar file.", "label": "code", "context": "none"}
+{"id": "router-050", "message": "Convert this JavaScript function to TypeScript and check it compiles.", "label": "code", "context": "none"}
+{"id": "router-051", "message": "Write a C program that reverses a linked list and run it.", "label": "code", "context": "none"}
+{"id": "router-052", "message": "Create a Python CLI that converts CSV to JSON.", "label": "code", "context": "none"}
+{"id": "router-053", "message": "Benchmark list comprehension vs a for loop in Python.", "label": "code", "context": "none"}
+{"id": "router-054", "message": "Write a regex that matches Indian mobile numbers and test it.", "label": "code", "context": "none"}
+{"id": "router-055", "message": "Refactor the code you wrote earlier into smaller functions.", "label": "code", "context": "none"}
+{"id": "router-056", "message": "Implement a LRU cache in Python with tests.", "label": "code", "context": "none"}
+{"id": "router-057", "message": "Generate a Fibonacci sequence up to 1000 in Rust.", "label": "code", "context": "none"}
+{"id": "router-058", "message": "Write a Node script that parses a log file and prints error counts.", "label": "code", "context": "none"}
+{"id": "router-059", "message": "Build a tic-tac-toe game playable in the browser.", "label": "code", "context": "none"}
+{"id": "router-060", "message": "Write a function to check if a string is a palindrome and run some tests.", "label": "code", "context": "none"}
+{"id": "router-061", "message": "How many attention heads does the Transformer use?", "label": "docs", "context": "docs"}
+{"id": "router-062", "message": "What BLEU score did they get on English-German?", "label": "docs", "context": "docs"}
+{"id": "router-063", "message": "Which generator model does RAG use?", "label": "docs", "context": "docs"}
+{"id": "router-064", "message": "What are the four functions in the AI risk framework?", "label": "docs", "context": "docs"}
+{"id": "router-065", "message": "Summarise the main contribution of the RAG paper.", "label": "docs", "context": "docs"}
+{"id": "router-066", "message": "What hardware was the Transformer trained on?", "label": "docs", "context": "docs"}
+{"id": "router-067", "message": "What does the framework say about bias?", "label": "docs", "context": "docs"}
+{"id": "router-068", "message": "How is the document index built in RAG?", "label": "docs", "context": "docs"}
+{"id": "router-069", "message": "What are the characteristics of trustworthy AI according to the document?", "label": "docs", "context": "docs"}
+{"id": "router-070", "message": "What learning rate schedule is described?", "label": "docs", "context": "docs"}
+{"id": "router-071", "message": "Write a haiku about rain.", "label": "chat", "context": "docs"}
+{"id": "router-072", "message": "What is today's weather in Delhi?", "label": "search", "context": "docs"}
+{"id": "router-073", "message": "Write a Python function to merge two sorted lists and test it.", "label": "code", "context": "docs"}
+{"id": "router-074", "message": "What's 12 times 17?", "label": "chat", "context": "docs"}
+{"id": "router-075", "message": "Who won the last cricket World Cup final?", "label": "search", "context": "docs"}
+{"id": "router-076", "message": "What is the average salary by department?", "label": "analyst", "context": "tables"}
+{"id": "router-077", "message": "How many orders are in the sales table?", "label": "analyst", "context": "tables"}
+{"id": "router-078", "message": "What is the total revenue by region?", "label": "analyst", "context": "tables"}
+{"id": "router-079", "message": "Which subject has the highest median score?", "label": "analyst", "context": "tables"}
+{"id": "router-080", "message": "What is the maximum salary?", "label": "analyst", "context": "tables"}
+{"id": "router-081", "message": "Total units sold per product", "label": "analyst", "context": "tables"}
+{"id": "router-082", "message": "Average attendance by class in the students table", "label": "analyst", "context": "tables"}
+{"id": "router-083", "message": "What's the minimum revenue for an order?", "label": "analyst", "context": "tables"}
+{"id": "router-084", "message": "Count employees per city", "label": "analyst", "context": "tables"}
+{"id": "router-085", "message": "Sum of revenue by month", "label": "analyst", "context": "tables"}
+{"id": "router-086", "message": "Explain what a median is.", "label": "chat", "context": "tables"}
+{"id": "router-087", "message": "What is the current inflation rate in India?", "label": "search", "context": "tables"}
+{"id": "router-088", "message": "Write a Python script that reads a CSV and plots a bar chart.", "label": "code", "context": "tables"}
+{"id": "router-089", "message": "Give me tips for presenting data to executives.", "label": "chat", "context": "tables"}
+{"id": "router-090", "message": "Latest news about the Indian stock market", "label": "search", "context": "tables"}
+{"id": "router-091", "message": "And who was player of the match?", "label": "search", "context": "none", "history": [["human", "Who won the 2024 T20 World Cup?"], ["ai", "India won the 2024 T20 World Cup [1]."]], "previous": "search"}
+{"id": "router-092", "message": "Now make it go to 50 instead.", "label": "code", "context": "none", "history": [["human", "Write a Python fizzbuzz and run it."], ["ai", "I wrote fizzbuzz.py and ran it; it prints 1 to 100."]], "previous": "code"}
+{"id": "router-093", "message": "Can you give a real-world analogy?", "label": "chat", "context": "none", "history": [["human", "Explain what an API is."], ["ai", "An API is a contract that lets programs talk to each other."]], "previous": "chat"}
+{"id": "router-094", "message": "And in Mumbai?", "label": "search", "context": "none", "history": [["human", "What's the weather in Pune today?"], ["ai", "Pune is 29°C and sunny today [1]."]], "previous": "search"}
+{"id": "router-095", "message": "Add a reset button.", "label": "code", "context": "none", "history": [["human", "Build a React counter app."], ["ai", "I built App.js and index.js; open the Preview."]], "previous": "code"}
+{"id": "router-096", "message": "Make it rhyme.", "label": "chat", "context": "none", "history": [["human", "Write a short poem about the sea."], ["ai", "Waves fold silver into sand..."]], "previous": "chat"}
+{"id": "router-097", "message": "How about the Pro model?", "label": "search", "context": "none", "history": [["human", "What is the price of the iPhone 17 in India?"], ["ai", "It starts at ₹79,900 [1]."]], "previous": "search"}
+{"id": "router-098", "message": "The output is wrong for negative numbers, fix it.", "label": "code", "context": "none", "history": [["human", "Write a Go program that sums numbers from a file."], ["ai", "I wrote sum.go and ran it on numbers.txt."]], "previous": "code"}
+{"id": "router-099", "message": "What should I wear?", "label": "chat", "context": "none", "history": [["human", "Give me tips for a job interview."], ["ai", "Research the company, prepare stories..."]], "previous": "chat"}
+{"id": "router-100", "message": "What did they say about inflation?", "label": "search", "context": "none", "history": [["human", "Latest news on the RBI policy?"], ["ai", "The RBI held the repo rate at 5.5% [1]."]], "previous": "search"}
