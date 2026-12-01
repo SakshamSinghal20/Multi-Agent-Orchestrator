@@ -1,0 +1,40 @@
+{"id": "att-01", "doc": "attention-is-all-you-need.pdf", "pages": [3], "question": "How many identical layers are in the Transformer's encoder stack?", "answer": "6 (N = 6)"}
+{"id": "att-02", "doc": "attention-is-all-you-need.pdf", "pages": [3, 5], "question": "What is the model dimension d_model used by the Transformer?", "answer": "512"}
+{"id": "att-03", "doc": "attention-is-all-you-need.pdf", "pages": [5], "question": "How many parallel attention heads does the model use?", "answer": "8 heads (h = 8), each with d_k = d_v = 64"}
+{"id": "att-04", "doc": "attention-is-all-you-need.pdf", "pages": [5], "question": "What is the inner-layer dimensionality of the position-wise feed-forward network?", "answer": "2048"}
+{"id": "att-05", "doc": "attention-is-all-you-need.pdf", "pages": [1, 8], "question": "What BLEU score does the big Transformer get on WMT 2014 English-to-German?", "answer": "28.4 BLEU"}
+{"id": "att-06", "doc": "attention-is-all-you-need.pdf", "pages": [1, 8], "question": "What BLEU score did the Transformer reach on WMT 2014 English-to-French?", "answer": "41.8 BLEU"}
+{"id": "att-07", "doc": "attention-is-all-you-need.pdf", "pages": [7, 8], "question": "What hardware were the Transformer models trained on?", "answer": "One machine with 8 NVIDIA P100 GPUs"}
+{"id": "att-08", "doc": "attention-is-all-you-need.pdf", "pages": [7], "question": "What value of beta2 did the Adam optimizer use?", "answer": "0.98 (beta1 = 0.9, epsilon = 1e-9)"}
+{"id": "att-09", "doc": "attention-is-all-you-need.pdf", "pages": [7], "question": "How many warmup steps were used in the learning-rate schedule?", "answer": "4000"}
+{"id": "att-10", "doc": "attention-is-all-you-need.pdf", "pages": [8], "question": "What label smoothing value was used during training?", "answer": "0.1"}
+{"id": "att-11", "doc": "attention-is-all-you-need.pdf", "pages": [1, 7, 8], "question": "How long did it take to train the big Transformer model?", "answer": "3.5 days (300,000 steps)"}
+{"id": "att-12", "doc": "attention-is-all-you-need.pdf", "pages": [8], "question": "What dropout rate was used for the base model?", "answer": "0.1"}
+{"id": "att-13", "doc": "attention-is-all-you-need.pdf", "pages": [10], "question": "What F1 did the 4-layer Transformer get on English constituency parsing when trained on WSJ only?", "answer": "91.3"}
+{"id": "rag-01", "doc": "rag-lewis-2020.pdf", "pages": [3], "question": "Which pre-trained model do RAG models use as the generator, and how many parameters does it have?", "answer": "BART-large, 400M parameters"}
+{"id": "rag-02", "doc": "rag-lewis-2020.pdf", "pages": [4, 19], "question": "How many documents are in RAG's Wikipedia retrieval index?", "answer": "21 million (21M) documents"}
+{"id": "rag-03", "doc": "rag-lewis-2020.pdf", "pages": [4], "question": "How long is each document chunk in the RAG Wikipedia index?", "answer": "100 words (disjoint 100-word chunks)"}
+{"id": "rag-04", "doc": "rag-lewis-2020.pdf", "pages": [4, 17], "question": "Which library is used to build RAG's MIPS document index?", "answer": "FAISS (with a Hierarchical Navigable Small World approximation)"}
+{"id": "rag-05", "doc": "rag-lewis-2020.pdf", "pages": [4], "question": "Which Wikipedia dump does RAG use as its knowledge source?", "answer": "The December 2018 dump"}
+{"id": "rag-06", "doc": "rag-lewis-2020.pdf", "pages": [6, 19], "question": "What exact-match score does RAG-Sequence achieve on Natural Questions?", "answer": "44.5"}
+{"id": "rag-07", "doc": "rag-lewis-2020.pdf", "pages": [4], "question": "During RAG training, which component is kept fixed rather than fine-tuned?", "answer": "The document encoder (and its index); only the query encoder and the BART generator are fine-tuned"}
+{"id": "rag-08", "doc": "rag-lewis-2020.pdf", "pages": [6], "question": "What FEVER 3-way classification accuracy does RAG-Token reach?", "answer": "72.5"}
+{"id": "rag-09", "doc": "rag-lewis-2020.pdf", "pages": [6, 8], "question": "In the human evaluation of Jeopardy question generation, in what percentage of cases was RAG judged more factual than BART?", "answer": "42.7% (BART was more factual in only 7.1%)"}
+{"id": "rag-10", "doc": "rag-lewis-2020.pdf", "pages": [7, 9], "question": "How can RAG's world knowledge be updated without retraining the model?", "answer": "By hot-swapping the non-parametric document index"}
+{"id": "rag-11", "doc": "rag-lewis-2020.pdf", "pages": [3], "question": "What model are RAG's query and document encoders based on?", "answer": "BERT-base (a DPR bi-encoder)"}
+{"id": "rag-12", "doc": "rag-lewis-2020.pdf", "pages": [17], "question": "How much CPU memory does the uncompressed document index need, and how much after compression?", "answer": "About 100 GB, reduced to 36 GB with FAISS compression"}
+{"id": "rag-13", "doc": "rag-lewis-2020.pdf", "pages": [6], "question": "What does RAG-Sequence score on TriviaQA?", "answer": "56.8 / 68.0"}
+{"id": "rag-14", "doc": "rag-lewis-2020.pdf", "pages": [1, 2, 3], "question": "What are the two RAG formulations the paper compares?", "answer": "RAG-Sequence and RAG-Token"}
+{"id": "nist-01", "doc": "nist-ai-rmf-1.0.pdf", "pages": [1, 2], "question": "When was the NIST AI RMF 1.0 published?", "answer": "January 2023"}
+{"id": "nist-02", "doc": "nist-ai-rmf-1.0.pdf", "pages": [5, 25], "question": "What are the four functions of the AI RMF Core?", "answer": "Govern, Map, Measure and Manage"}
+{"id": "nist-03", "doc": "nist-ai-rmf-1.0.pdf", "pages": [5, 25, 27], "question": "Which Core function is described as cross-cutting?", "answer": "Govern"}
+{"id": "nist-04", "doc": "nist-ai-rmf-1.0.pdf", "pages": [8, 17], "question": "What are the characteristics of trustworthy AI systems listed in the framework?", "answer": "Valid and reliable; safe; secure and resilient; accountable and transparent; explainable and interpretable; privacy-enhanced; fair with harmful bias managed"}
+{"id": "nist-05", "doc": "nist-ai-rmf-1.0.pdf", "pages": [23], "question": "What are the three major categories of AI bias NIST identifies?", "answer": "Systemic, computational and statistical, and human-cognitive"}
+{"id": "nist-06", "doc": "nist-ai-rmf-1.0.pdf", "pages": [7], "question": "Which act directed NIST to develop the AI RMF?", "answer": "The National Artificial Intelligence Initiative Act of 2020 (P.L. 116-283)"}
+{"id": "nist-07", "doc": "nist-ai-rmf-1.0.pdf", "pages": [7], "question": "Is using the AI RMF mandatory for organizations?", "answer": "No, it is voluntary (and rights-preserving, non-sector-specific, use-case agnostic)"}
+{"id": "nist-08", "doc": "nist-ai-rmf-1.0.pdf", "pages": [3], "question": "By when is a formal review of the framework expected?", "answer": "No later than 2028"}
+{"id": "nist-09", "doc": "nist-ai-rmf-1.0.pdf", "pages": [14], "question": "What does TEVV stand for in the framework?", "answer": "Test, evaluation, verification, and validation"}
+{"id": "nist-10", "doc": "nist-ai-rmf-1.0.pdf", "pages": [9], "question": "How does the framework define risk?", "answer": "A composite measure of the magnitude of harm if an event occurs and the likelihood of it occurring"}
+{"id": "nist-11", "doc": "nist-ai-rmf-1.0.pdf", "pages": [38], "question": "What are AI RMF temporal profiles?", "answer": "Descriptions of either the current state or the desired target state of AI risk management activities"}
+{"id": "nist-12", "doc": "nist-ai-rmf-1.0.pdf", "pages": [5, 10], "question": "Responsible AI use can bring benefits to which three groups?", "answer": "People, organizations, and ecosystems"}
+{"id": "nist-13", "doc": "nist-ai-rmf-1.0.pdf", "pages": [3], "question": "Where should comments on the AI RMF Playbook be sent?", "answer": "By email to AIframework@nist.gov"}

@@ -1,0 +1,476 @@
+{
+  "router": {
+    "agent": "router",
+    "n": 100,
+    "accuracy": {
+      "k": 100,
+      "n": 100,
+      "rate": 1.0,
+      "ci95": [
+        0.963,
+        1.0
+      ]
+    },
+    "accuracy_excluding_infra_failures": {
+      "k": 100,
+      "n": 100,
+      "rate": 1.0,
+      "ci95": [
+        0.963,
+        1.0
+      ]
+    },
+    "infra_failures": {
+      "n": 0,
+      "by_kind": {
+        "rate_limit": 0,
+        "too_large": 0,
+        "other": 0
+      }
+    },
+    "latency_s": {
+      "p50": 0.61,
+      "p95": 1.275
+    },
+    "ttft_s": {
+      "p50": null,
+      "p95": null
+    },
+    "tokens_per_item": {
+      "mean": 613,
+      "p95": 774.3
+    },
+    "items_by_model": {
+      "openai/gpt-oss-120b": 100
+    },
+    "retried_after_rate_limit": 0,
+    "router_call_failed": {
+      "k": 0,
+      "n": 100,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.037
+      ]
+    },
+    "confusion": {
+      "chat": {
+        "chat": 27
+      },
+      "search": {
+        "search": 28
+      },
+      "code": {
+        "code": 25
+      },
+      "docs": {
+        "docs": 10
+      },
+      "analyst": {
+        "analyst": 10
+      }
+    }
+  },
+  "chat": {
+    "agent": "chat",
+    "n": 60,
+    "accuracy": {
+      "k": 43,
+      "n": 60,
+      "rate": 0.7167,
+      "ci95": [
+        0.5923,
+        0.8149
+      ]
+    },
+    "accuracy_excluding_infra_failures": {
+      "k": 43,
+      "n": 60,
+      "rate": 0.7167,
+      "ci95": [
+        0.5923,
+        0.8149
+      ]
+    },
+    "infra_failures": {
+      "n": 0,
+      "by_kind": {
+        "rate_limit": 0,
+        "too_large": 0,
+        "other": 0
+      }
+    },
+    "latency_s": {
+      "p50": 1.735,
+      "p95": 4.959
+    },
+    "ttft_s": {
+      "p50": 1.409,
+      "p95": 4.843
+    },
+    "tokens_per_item": {
+      "mean": 1105,
+      "p95": 2274.15
+    },
+    "items_by_model": {
+      "openai/gpt-oss-120b": 60
+    },
+    "retried_after_rate_limit": 0,
+    "empty_answer": {
+      "k": 0,
+      "n": 60,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0602
+      ]
+    },
+    "unparsed_answer": {
+      "n": 1
+    }
+  },
+  "search": {
+    "agent": "search",
+    "n": 0,
+    "accuracy": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "ci95": null
+    },
+    "accuracy_excluding_infra_failures": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "ci95": null
+    },
+    "infra_failures": {
+      "n": 0,
+      "by_kind": {
+        "rate_limit": 0,
+        "too_large": 0,
+        "other": 0
+      }
+    },
+    "latency_s": {
+      "p50": null,
+      "p95": null
+    },
+    "ttft_s": {
+      "p50": null,
+      "p95": null
+    },
+    "tokens_per_item": {
+      "mean": null,
+      "p95": null
+    },
+    "items_by_model": {},
+    "retried_after_rate_limit": 0,
+    "empty_answer": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "ci95": null
+    },
+    "grades": {
+      "correct": 0,
+      "incorrect": 0,
+      "not_attempted": 0,
+      "null": 0
+    },
+    "correct_given_attempted": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "ci95": null
+    },
+    "citation_out_of_range": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "ci95": null
+    },
+    "no_citation": {
+      "n": 0
+    }
+  },
+  "docs": {
+    "agent": "docs",
+    "n": 40,
+    "accuracy": {
+      "k": 34,
+      "n": 40,
+      "rate": 0.85,
+      "ci95": [
+        0.7093,
+        0.9294
+      ]
+    },
+    "accuracy_excluding_infra_failures": {
+      "k": 34,
+      "n": 40,
+      "rate": 0.85,
+      "ci95": [
+        0.7093,
+        0.9294
+      ]
+    },
+    "infra_failures": {
+      "n": 0,
+      "by_kind": {
+        "rate_limit": 0,
+        "too_large": 0,
+        "other": 0
+      }
+    },
+    "latency_s": {
+      "p50": 1.27,
+      "p95": 5.023
+    },
+    "ttft_s": {
+      "p50": 1.083,
+      "p95": 4.598
+    },
+    "tokens_per_item": {
+      "mean": 2180,
+      "p95": 2697.4
+    },
+    "items_by_model": {
+      "openai/gpt-oss-120b": 40
+    },
+    "retried_after_rate_limit": 0,
+    "empty_answer": {
+      "k": 0,
+      "n": 40,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.0876
+      ]
+    },
+    "retrieval_recall_at_6": {
+      "k": 37,
+      "n": 40,
+      "rate": 0.925,
+      "ci95": [
+        0.8014,
+        0.9742
+      ]
+    },
+    "citation_correct": {
+      "k": 33,
+      "n": 40,
+      "rate": 0.825,
+      "ci95": [
+        0.6805,
+        0.9125
+      ]
+    },
+    "grades": {
+      "correct": 34,
+      "incorrect": 4,
+      "not_attempted": 1,
+      "null": 1
+    }
+  },
+  "data": {
+    "agent": "data",
+    "n": 40,
+    "accuracy": {
+      "k": 38,
+      "n": 40,
+      "rate": 0.95,
+      "ci95": [
+        0.835,
+        0.9862
+      ]
+    },
+    "accuracy_excluding_infra_failures": {
+      "k": 38,
+      "n": 40,
+      "rate": 0.95,
+      "ci95": [
+        0.835,
+        0.9862
+      ]
+    },
+    "infra_failures": {
+      "n": 0,
+      "by_kind": {
+        "rate_limit": 0,
+        "too_large": 0,
+        "other": 0
+      }
+    },
+    "latency_s": {
+      "p50": 0.95,
+      "p95": 1.402
+    },
+    "ttft_s": {
+      "p50": null,
+      "p95": null
+    },
+    "tokens_per_item": {
+      "mean": 803,
+      "p95": 911.85
+    },
+    "items_by_model": {
+      "openai/gpt-oss-120b": 38
+    },
+    "retried_after_rate_limit": 0,
+    "answerable_accuracy": {
+      "k": 30,
+      "n": 30,
+      "rate": 1.0,
+      "ci95": [
+        0.8865,
+        1.0
+      ]
+    },
+    "decline_accuracy": {
+      "k": 8,
+      "n": 10,
+      "rate": 0.8,
+      "ci95": [
+        0.4902,
+        0.9433
+      ]
+    },
+    "display_rounded": {
+      "k": 8,
+      "n": 30,
+      "rate": 0.2667,
+      "ci95": [
+        0.1418,
+        0.4445
+      ]
+    },
+    "asked_which_table": {
+      "k": 0,
+      "n": 30,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.1135
+      ]
+    }
+  },
+  "code": {
+    "agent": "code",
+    "n": 1,
+    "accuracy": {
+      "k": 1,
+      "n": 1,
+      "rate": 1.0,
+      "ci95": [
+        0.2065,
+        1.0
+      ]
+    },
+    "accuracy_excluding_infra_failures": {
+      "k": 1,
+      "n": 1,
+      "rate": 1.0,
+      "ci95": [
+        0.2065,
+        1.0
+      ]
+    },
+    "infra_failures": {
+      "n": 0,
+      "by_kind": {
+        "rate_limit": 0,
+        "too_large": 0,
+        "other": 0
+      }
+    },
+    "latency_s": {
+      "p50": 6.38,
+      "p95": 6.38
+    },
+    "ttft_s": {
+      "p50": 5.876,
+      "p95": 5.876
+    },
+    "tokens_per_item": {
+      "mean": 6430,
+      "p95": 6430.0
+    },
+    "items_by_model": {
+      "openai/gpt-oss-120b": 1
+    },
+    "retried_after_rate_limit": 0,
+    "empty_answer": {
+      "k": 0,
+      "n": 1,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.7935
+      ]
+    },
+    "claimed_but_failed": {
+      "k": 0,
+      "n": 1,
+      "rate": 0.0,
+      "ci95": [
+        0.0,
+        0.7935
+      ]
+    },
+    "test_pass_rate": 1.0,
+    "tool_calls_mean": 3
+  },
+  "deep": {
+    "agent": "deep",
+    "n": 0,
+    "accuracy": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "ci95": null
+    },
+    "accuracy_excluding_infra_failures": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "ci95": null
+    },
+    "infra_failures": {
+      "n": 0,
+      "by_kind": {
+        "rate_limit": 0,
+        "too_large": 0,
+        "other": 0
+      }
+    },
+    "latency_s": {
+      "p50": null,
+      "p95": null
+    },
+    "ttft_s": {
+      "p50": null,
+      "p95": null
+    },
+    "tokens_per_item": {
+      "mean": null,
+      "p95": null
+    },
+    "items_by_model": {},
+    "retried_after_rate_limit": 0,
+    "empty_answer": {
+      "k": 0,
+      "n": 0,
+      "rate": null,
+      "ci95": null
+    },
+    "status": {},
+    "grades": {
+      "correct": 0,
+      "incorrect": 0,
+      "not_attempted": 0,
+      "null": 0
+    },
+    "plan_steps_mean": null
+  }
+}
