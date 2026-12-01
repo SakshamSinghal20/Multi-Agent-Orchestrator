@@ -260,4 +260,6 @@ The Code agent's commands need Docker where the API runs, so in the containers i
 
 For a container update, build the new image, back up Postgres, then run the same Compose startup command. The migration service applies pending migrations before API and worker startup. Do not use `down -v` when preserving stored research. The overlay configures local containers; it does not publish a site or provision an external host.
 
+Production adds `compose.prod.yaml` (Caddy serving HTTPS for `DOMAIN`; see `.env.example`) and runs a release tag, never a moving `main`. Tag a green commit on `main` with `git tag vX.Y.Z && git push origin vX.Y.Z`, then on the server run `git fetch --tags && git checkout vX.Y.Z && docker compose -f compose.yaml -f compose.app.yaml -f compose.prod.yaml up -d --build`. To roll back, run the same command with the previous tag (migrations only move forward, so back up Postgres before a release that adds one).
+
 Additional routes are `GET /api/v1/runs?q=...&limit=50&offset=0`, `POST /api/v1/runs/{id}/cancel` with `expected_version`, and `GET /api/v1/runs/{id}/stream?after_sequence=N`. Event clients can resume using `Last-Event-ID`. Authentication uses `GET /api/v1/auth/me`, `POST /api/v1/auth/login` and `POST /api/v1/auth/logout`.

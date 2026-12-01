@@ -1,0 +1,47 @@
+# Runs on every PR and push to main; branch protection on main should require both jobs.
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:  # tests/conftest.py builds orchestrator_test here from the migrations
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: orchestrator
+          POSTGRES_USER: orchestrator
+          POSTGRES_PASSWORD: local-dev-only
+        ports: ["5433:5432"]
+        options: --health-cmd "pg_isready -U orchestrator" --health-interval 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - run: pip install -e "backend[test]"
+      - run: pytest -q
+        working-directory: backend
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: npm ci && npm test  # the /research page's tests
+        working-directory: research
