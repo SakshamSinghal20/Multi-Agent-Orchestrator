@@ -14,7 +14,14 @@ outgoing:
   request_timeout: 10.0
   max_request_timeout: 15.0
 engines:
+  # Bing answers a datacenter IP with unrelated multilingual pages instead of an error, so it's off.
   - name: bing
+    disabled: true
+  - name: duckduckgo
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: wikipedia
     disabled: false
   - name: mojeek
     disabled: false
