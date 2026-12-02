@@ -4,6 +4,20 @@ services:
   api:
     environment:
       AUTH_COOKIE_SECURE: "true"  # always behind HTTPS here; not left to .env
+      SANDBOX_BROKER_SOCKET: /run/orchestrator-sandbox/broker.sock
+    group_add: ["10001"]
+    volumes:
+      - /run/orchestrator-sandbox:/run/orchestrator-sandbox:ro
+  worker:
+    environment:
+      SANDBOX_BROKER_SOCKET: /run/orchestrator-sandbox/broker.sock
+      WORKSPACES_DIR: /app/data/workspaces
+      DOCUMENTS_DIR: /app/data/documents
+    group_add: ["10001"]
+    volumes:
+      - /run/orchestrator-sandbox:/run/orchestrator-sandbox:ro
+      - workspaces:/app/data/workspaces
+      - documents:/app/data/documents
   caddy:
     image: caddy:2
     restart: unless-stopped

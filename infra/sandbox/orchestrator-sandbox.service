@@ -1,0 +1,20 @@
+[Unit]
+Description=Orchestrator restricted code runner
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/orchestrator/infra/sandbox/broker.py /run/orchestrator-sandbox/broker.sock
+RuntimeDirectory=orchestrator-sandbox
+RuntimeDirectoryMode=0755
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

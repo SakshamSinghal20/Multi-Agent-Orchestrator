@@ -78,6 +78,8 @@ The React source is grouped under `web/src/features/` by feature, with shared UI
 
 ## Setup
 
+The production Compose overlay uses a host-side sandbox service on Linux. On the Vultr deployment, the checkout is at `/opt/orchestrator`. From that directory, build the sandbox image with `docker build -t orchestrator-sandbox infra/sandbox`, install `infra/sandbox/orchestrator-sandbox.service` in `/etc/systemd/system/`, then run `systemctl daemon-reload` and `systemctl enable --now orchestrator-sandbox.service`. Restart the service after updating the broker or workspace runner. The API and worker connect through a local Unix socket. The broker runs the same network-disabled sandbox with fixed Docker arguments.
+
 Needs Python 3.12+, Node 20+, an LLM (a free [Groq](https://console.groq.com) key, or [Ollama](https://ollama.com) locally), and Postgres 16+ on `127.0.0.1:5433`. The easiest way to get that Postgres is Docker: `docker compose up -d postgres`. A locally installed Postgres works too; point `DATABASE_URL` at it.
 
 **macOS / Linux**

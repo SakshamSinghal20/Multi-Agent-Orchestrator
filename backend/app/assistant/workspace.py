@@ -7,9 +7,11 @@ time limit. The workspace goes in and comes back as a tar stream rather than a b
 (symlinks to host paths, device files, a disk-filling loop) reaches the host: only regular files within the limits.
 """
 import io
+import http.client
 import logging
 import os
 import shutil
+import socket
 import subprocess
 import tarfile
 import tempfile
@@ -125,6 +127,39 @@ class Workspace:
             return self._run(command)
 
     def _run(self, command: str) -> tuple[int, str]:
+        broker = os.environ.get("SANDBOX_BROKER_SOCKET")
+        if broker:
+            data = self._remote_run(broker, command)
+        else:
+            data = self._docker_run(command)
+        return self._unpack(data)
+
+    def _remote_run(self, broker: str, command: str) -> bytes:
+        command_bytes = command.encode()
+        if not command_bytes or len(command_bytes) > 16_384:
+            raise SandboxUnavailable("Command exceeds the sandbox broker limits")
+        archive = self.archive()
+        connection = http.client.HTTPConnection("localhost", timeout=110)
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(110)
+                sock.connect(broker)
+                connection.sock = sock
+                connection.request("POST", "/run", command_bytes + archive,
+                                   {"X-Command-Length": str(len(command_bytes))})
+                response = connection.getresponse()
+                if response.status != 200:
+                    raise SandboxUnavailable(response.read(1024).decode(errors="replace"))
+                data = response.read(MAX_OUTPUT_BYTES + 1)
+                if not data or len(data) > MAX_OUTPUT_BYTES:
+                    raise SandboxUnavailable("The sandbox returned an invalid archive")
+                return data
+        except (OSError, http.client.HTTPException) as exc:
+            raise SandboxUnavailable("The sandbox broker is unavailable") from exc
+        finally:
+            connection.close()
+
+    def _docker_run(self, command: str) -> bytes:
         name = f"sandbox-{uuid.uuid4().hex[:12]}"
         # Only files whose size (as reported, so a sparse 10 GB file counts as 10 GB) fits MAX_FILE_BYTES go back.
         script = ("tar -xf - -C /workspace && cd /workspace && "
@@ -141,7 +176,7 @@ class Workspace:
         data, error = self._stream(name, args)
         if not data:
             raise SandboxUnavailable(error or "the sandbox didn't start")
-        return self._unpack(data)
+        return data
 
     def _stream(self, name: str, args: list[str]) -> tuple[bytes, str]:
         """Runs the container and reads its output archive as it arrives, killing it past MAX_OUTPUT_BYTES or
