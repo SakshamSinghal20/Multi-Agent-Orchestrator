@@ -1,6 +1,8 @@
 # Local SearXNG for the agents' web searches (app/web.py). It spreads queries over several engines,
 # so one engine rate-limiting us doesn't stop a run. JSON output is off by default; turned on here.
 use_default_settings: true
+general:
+  contact_url: "https://github.com/SakshamSinghal20/Multi-Agent-Orchestrator"
 server:
   secret_key: "local-dev-only"
   limiter: false
