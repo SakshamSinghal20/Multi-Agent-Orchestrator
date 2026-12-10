@@ -1,0 +1,193 @@
+# Setup, API, and operations
+
+[Back to the project overview](../README.md)
+
+## Setup
+
+The production Compose overlay uses a host-side sandbox service on Linux. On the Vultr deployment, the checkout is at `/opt/orchestrator`. From that directory, build the sandbox image with `docker build -t orchestrator-sandbox infra/sandbox`, install `infra/sandbox/orchestrator-sandbox.service` in `/etc/systemd/system/`, then run `systemctl daemon-reload` and `systemctl enable --now orchestrator-sandbox.service`. Restart the service after updating the broker or workspace runner. The API and worker connect through a local Unix socket. The broker runs the same network-disabled sandbox with fixed Docker arguments.
+
+Needs Python 3.12+, Node 20+, an LLM (a free [Groq](https://console.groq.com) key, or [Ollama](https://ollama.com) locally), and Postgres 16+ on `127.0.0.1:5433`. The easiest way to get that Postgres is Docker: `docker compose up -d postgres`. A locally installed Postgres works too; point `DATABASE_URL` at it.
+
+**macOS / Linux**
+
+```bash
+cp .env.example .env            # app, alembic and the worker all read it
+docker compose up -d postgres mailpit searxng
+uv venv && uv pip install --python .venv/bin/python -e 'backend[test]'
+source .venv/bin/activate
+playwright install chromium     # headless browser for stores that need one (~100 MB)
+cd backend && alembic upgrade head
+ollama pull qwen3.5:9b          # or set LLM_MODEL in .env and pull that model
+cd ../web && npm install && npm run build   # the assistant workspace
+cd .. && docker build -t orchestrator-sandbox infra/sandbox   # the Code agent's sandbox (~2 GB, once)
+```
+
+**Windows (PowerShell)**
+
+```powershell
+copy .env.example .env
+docker compose up -d postgres mailpit searxng   # or use a local Postgres on port 5433
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e 'backend[test]'
+.\.venv\Scripts\python.exe -m playwright install chromium
+cd backend; ..\.venv\Scripts\python.exe -m alembic upgrade head
+ollama pull qwen3.5:9b
+cd ..\web; npm install; npm run build
+cd ..; docker build -t orchestrator-sandbox infra/sandbox
+```
+
+## Run
+
+Three terminals, the last two in `backend/` (on Windows use `..\.venv\Scripts\python.exe -m ...`):
+
+```bash
+ollama serve                         # skip if the Ollama app is already running
+uvicorn app.main:app --reload        # API + page on http://127.0.0.1:8000
+python -m app.worker                 # plans runs and runs their steps
+```
+
+Open http://127.0.0.1:8000, create an account and start chatting. To work on the web app, run `npm run dev` in `web/` as well and open http://localhost:5173: it reloads on every change and passes `/api` to the API. Google sign-in appears once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set (see [the environment template](../.env.example)).
+
+For the research pipeline open http://127.0.0.1:8000/research and try: "I need a laptop for programming + gaming under ₹1 lakh." After a couple of minutes the page shows what the requirement agent understood, the criteria it fetched (each with its source), and the plan (research → price, specs, review → critic → decision → email), with Confirm / Reject. After you confirm, the agents run (15–25 minutes) and the page shows the recommendation and asks you to approve the email. Approve, then open Mailpit at http://127.0.0.1:8025 to read it. To send real email instead, set the `SMTP_*` and `NOTIFY_EMAIL` values in `.env` (see [the environment template](../.env.example)). `/health` returns 503 until both Postgres and the Ollama model are available.
+
+## API
+
+| Endpoint | Does |
+|---|---|
+| `POST /api/v1/runs` `{"goal": "..."}` | Creates a run (goal: 10–2000 chars) → 201, status `CREATED` |
+| `GET /api/v1/runs/{id}` | Current state and `state_version` of a run |
+| `GET /api/v1/runs/{id}/events?after_sequence=N` | The run's audit events after sequence N |
+| `GET /api/v1/runs/{id}/metrics` | Observed worker, model, search, fetching, cache and completed approval-wait measurements; unavailable legacy measurements stay null |
+| `GET /api/v1/runs/{id}/plan` | The current plan version with its steps, statuses and results |
+| `POST /api/v1/runs/{id}/decision` `{"decision", "expected_version"}` | `confirm`/`reject` at PLAN_READY, `approve`/`reject` at AWAITING_APPROVAL |
+| `GET /health` | Checks the database and the Ollama model |
+| `POST /api/v1/auth/signup` `{"email", "password", "name"?}` | Creates an account (password: 12+ characters) and signs it in → 201 |
+| `POST /api/v1/auth/login` / `POST /api/v1/auth/logout` / `GET /api/v1/auth/me` | Session cookie sign-in, sign-out and the signed-in account |
+| `GET /api/v1/auth/google/start` → `/google/callback` | Google sign-in (authorization code + PKCE); `GET /api/v1/auth/config` says whether it's enabled |
+| `GET`/`POST /api/v1/chats`, `GET`/`PATCH`/`DELETE /api/v1/chats/{id}` | The signed-in account's chats; `GET` one returns its messages |
+| `POST /api/v1/chats/{id}/messages` `{"content", "agent": "auto"}` | Sends a message; the reply streams back as Server-Sent Events: `start`, then `status` (what the agent is doing), `sources` (what it will cite) and `token`…, then `done` or `error` with the saved reply |
+| `GET /api/v1/agents` | The agents a message can be sent to |
+| `GET /api/v1/chats/{id}/files` | The chat's workspace files `[{path, size}]` |
+| `GET /api/v1/chats/{id}/files/{path}` | One file's text (`content: null` for a binary file) |
+| `GET /api/v1/chats/{id}/workspace.zip` | The workspace as a zip |
+| `GET /api/v1/chats/{id}/documents` | The chat's attached PDFs `[{id, filename, pages, size}]` |
+| `POST /api/v1/chats/{id}/documents` (multipart `file`) | Attaches a PDF; it is read and indexed before this returns → 201 (413 too large, 422 not usable) |
+| `GET /api/v1/chats/{id}/documents/{doc}/file` | The PDF itself, shown in the browser (citations add `#page=N`) |
+| `DELETE /api/v1/chats/{id}/documents/{doc}` | Removes a PDF and its passages |
+| `GET /api/v1/chats/{id}/messages/{message}/pdf` (`?download=true` to save) | A finished reply as a PDF report |
+
+A decision must carry the run's current `state_version`. A stale version, or a decision that doesn't match the pause, returns 409. Errors always look like `{"error": {"code", "message", "request_id", "details"}}`, and every response has an `X-Request-ID` header.
+
+## Data model
+
+- `runs`: the current state of each run. `status` only changes through `app.runs.transition()`, which checks the move against `TRANSITIONS` in `backend/app/schemas.py` and the caller's `expected_version`, then bumps `state_version` and writes an audit event in the same transaction. `plan_version` points at the current plan; `lease_owner` / `lease_until` show which worker holds the run.
+- `audit_events`: the append-only history, including every decision (`PLAN_CONFIRMED`, `STEP_APPROVED`, ...) and the full plan JSON in `PLAN_SAVED`. A database trigger refuses UPDATE, DELETE and TRUNCATE.
+- `plans`: one row per (run, version), with the summary, the model that wrote it, and the requirements and criteria. `steps`: each plan's steps (`step_key`, `depends_on`, tool, arguments) and their execution state (status, result, error, attempts).
+- `tool_registry`: the tools from `backend/app/tools.py`, plus the `active` switch.
+- `notifications`: one email record per step. `attempted_at` reserves delivery before SMTP sends; `sent_at` records acceptance. A timeout or worker crash after reservation leaves delivery uncertain and fails the step without resending. Check the recipient inbox and SMTP logs before manually sending again. Connection/authentication failures before reservation can retry. This trades automatic recovery for avoiding duplicate delivery; SMTP cannot guarantee exactly-once delivery.
+- LangGraph's checkpoint tables record where each run's graph paused; the worker creates them at startup.
+
+Schema changes go through a new Alembic migration in `backend/migrations/versions/`. To browse the data (TablePlus, psql, ...): host `127.0.0.1`, port **5433**, user `orchestrator`, password `local-dev-only`, database `orchestrator`.
+
+Explicit numeric INR budgets override model output: `INR 1` stays ₹1, and `35k`, `₹1 lakh`, `Rs. 1,00,000` and `3 thousand rupees` are supported. Conflicting amounts or unsupported worded budgets fail planning and ask for a numeric budget. Without a stated amount, the model cannot invent a spending limit. An explicit “do not email” or “without email” request ends the plan at the recommendation and also blocks email from older saved plans.
+
+Web evidence must match the category or product in its search title/snippet before the agents fetch or cite it. Searches use strict safe search. The relevance check may discard useful sources whose snippets omit the product; when evidence is missing, the agents report unknowns rather than use unrelated results. It is not a content safety classifier.
+
+## Test
+
+Needs Postgres running. Tests drop and rebuild their own `orchestrator_test` database from the migrations; the dev database is never touched. The LLM, the web, the stores and SMTP are faked, so neither Ollama, SearXNG nor the network is needed: the stores answer with real search pages saved in `backend/tests/fixtures/`. When a store changes its markup and its parser breaks, save a fresh page there and fix the parser in `backend/app/stores.py`.
+
+```bash
+cd backend && pytest
+cd web && npm test
+```
+
+## Evidence and evaluations (Part 1)
+
+New research results include application-owned product IDs, source excerpts and UTC retrieval timestamps. Retailer offers keep their own prices and observation times; offers accepted by the price agent share the candidate's identity. Identity normalization preserves configuration tokens. It deliberately does not merge ambiguous series names or infer missing capacities.
+
+Specifications with the same conservative identity share evidence. New plans run price before specs/reviews, passing confirmed same-product aliases to both. A URL alone cannot merge configurations: the matched listing title must agree too. Different source values remain visible as a conflict and the comparison value becomes `unknown`. Reviews need a quote found in the supplied source text. Search snippets are labeled separately from fetched pages. The final recommendation rechecks named-model constraints and only describes specifications backed by saved evidence. Legacy results remain readable, but missing provenance is marked for review rather than assigned invented timestamps. All metadata is saved in the existing JSONB results; no migration is required.
+
+Expand **Source evidence** on the recommendation or a runner-up to inspect claims, quotes, source links and retrieval times. The automated consistency status checks traceability and constraints, not whether a source is trustworthy or a paraphrase is factually correct. Conflicting values, missing evidence and unknown offer times remain explicit concerns.
+
+The evaluation pack has 18 labeled goals. With the API and worker running, from `backend/`:
+
+```powershell
+..\.venv-qa\Scripts\python.exe -m app.evaluate --case headphone-named --output eval-results
+..\.venv-qa\Scripts\python.exe -m app.evaluate --output eval-results
+..\.venv-qa\Scripts\python.exe -m app.evaluate --manual eval-results/manual_claims.csv
+```
+
+Use your configured Python environment if it has a different name. Reusing the output folder resumes saved run IDs. The default timeout is 30 minutes per case. Every bundled goal forbids email, and the runner never approves email or other side-effect pauses. JSON and Markdown summaries distinguish completed workflows, recommendations, constraint failures, expected abstentions and infrastructure failures. A CSV provides source claims for manual review; citation accuracy stays unmeasured until a reviewer supplies judgments. See [the evaluation guide](../backend/evals/README.md) for metric definitions and limitations.
+
+Tests fake the LLM, search and retailers. Passing them does not establish live recommendation accuracy. Run the live evaluation pack and inspect its manual sample before reporting new quality or latency numbers.
+
+## Research performance and follow-up (Part 2)
+
+The worker now measures planning, each tool attempt, model calls (including schema repairs), model-slot waiting, search, retailer retrieval and page fetching. One `WORKER_METRICS` audit event stores a snapshot for each completed or failed owned worker invocation. Metrics writes do not change run status or approval versions. `/api/v1/runs/{id}/metrics` combines those snapshots and completed user approval waits. `worker_pickup_seconds` measures the observed delay from the run's last database update to a successful claim; crash recovery may include lease-expiry delay. Operation durations can overlap or nest, so adding them is not elapsed wall time.
+
+During an invocation, a 64-entry LRU cache reuses retailer searches for 60 seconds, SearXNG results for 120 seconds and page text for 300 seconds. Page text retained in the cache is bounded to 200,000 characters per page; each agent still receives its own focused excerpt. Cached findings keep their original observation/retrieval timestamp. Empty results and errors are not cached. Duplicate concurrent loads coalesce, and mutable values are copied before reuse. The cache ends with the invocation, so it is not a durable cross-worker or cross-user store. Saved Part 1 evidence remains available after restart.
+
+Independent retailer searches use at most three threads and return results in configured store order. A failing store still leaves the other results intact. Browser rendering is limited to one concurrent browser per process, and model invocations use a process-wide lock. Multiple worker processes can still compete for the same local model server; this change does not add model-serving capacity. A fresh price observation of the exact same listing replaces its older value, including price increases.
+
+After initial specification extraction, the team can investigate missing or conflicting properties. Explicit shopper requirements take priority. The worker shares a budget of at most two additional search calls and two model invocations (including repairs), starting a 60-second scheduling window when follow-up begins. It searches for official specifications, checks relevance before reading one result page per query, validates quotes using the existing evidence checks, and retains conflicting observations. Search wording alone does not establish a source as authoritative. The result records resolved, unknown, conflicting, failed or budget-exhausted outcomes.
+
+The follow-up deadline stops scheduling additional operations; an already-running network request retains its existing timeout. Extra model requests use the remaining follow-up time as their request timeout. The deadline is not a hard kill of an in-flight request. No source still means `unknown`. Extra research requires a worker invocation scope, so standalone extraction calls do not silently launch it.
+
+Save evaluations to a new output directory for each comparison:
+
+```powershell
+python -m app.evaluate --output eval-results/part-two
+python -m app.evaluate --report-only --output eval-results/part-two --baseline eval-results/baseline
+```
+
+Run these from `backend/` in the installed Python environment. Baseline comparisons require matching goals and expected labels; they separate terminal run time, worker time, user waits, cache counts, constraint adherence and mechanical evidence coverage. Missing old measurements remain null. The evaluator briefly drains final worker metrics after terminal state changes; incomplete snapshots do not produce worker speedup claims. This implementation has fixture-based verification, not a measured live-model speedup. Human citation accuracy remains a separate evaluation.
+
+## Conversation, revisions and local preferences (Part 3)
+
+Run `alembic upgrade head` from `backend/` before using these features. Migration `0010` adds persisted conversation turns, requirement revisions and the local preference profile.
+
+Open a run and use **Discuss this recommendation** to ask about its trade-offs or saved sources. Answers use completed research already stored for that run, with source excerpts and retrieval dates. Missing evidence remains unknown; a follow-up answer does not establish today's price. Conversation survives reloads. If sending loses its reply, **Retry last question** reuses the request ID to avoid creating a duplicate question. A failed saved answer can be followed by a new message after fixing the reported problem.
+
+Describe a change in chat or expand **Edit requirements** to propose a budget, priority or excluded-brand change. Review the proposed requirements and explicitly confirm or reject the revision. Confirmation creates a linked child run and opens it; review and confirm its plan before research proceeds. The original run, recommendation and revision history remain accessible through **Open the previous run and its results**. Check **Refresh prices**, or explicitly ask for a price refresh in chat, when you need new price observations rather than historical saved prices.
+
+**Saved preferences** edits one optional local profile in local mode, or the signed-in account’s own profile in account mode (Part 4). Set a budget, preferred/excluded brands and priorities, then explicitly save. Clear removes the saved values. New requests use them when **Use saved preferences** is checked; explicit requirements in the current request take precedence. Chat and revision changes do not automatically update this profile. A version conflict reloads the latest preferences for you to review before saving again.
+
+Additional API routes are `GET`/`POST /api/v1/runs/{id}/messages`, `GET`/`POST /api/v1/runs/{id}/revisions`, `POST /api/v1/runs/{id}/revisions/{revision_id}/decision`, and `GET`/`PUT`/`DELETE /api/v1/preferences`. Mutations use the current run or profile version. Message requests additionally require a stable `client_message_id`; retry the same content with that ID after an uncertain response.
+
+## Comparisons, run controls, accounts and deployment (Part 4)
+
+Run `alembic upgrade head` from `backend/` before starting the API and worker. Migrations `0011` and `0012` add account sessions and worker heartbeats. Select up to three products in the comparison panel to inspect saved prices, specifications, caveats and source evidence. Unknown and conflicting values stay visible. The comparison uses saved observations; request a price refresh for new prices.
+
+Open a previous run from searchable history. Progress uses resumable server events, with polling when the event stream is unavailable. **Cancel run** records `ABORTED` and prevents later steps from starting. An external request already in progress may finish; cancellation does not recall an email whose delivery has started. The worker checks cancellation again before reserving SMTP delivery.
+
+Before approving email, review its recipient, subject and full body. `GET /api/v1/runs/{id}/email-preview` returns those fields, the email step ID and a SHA-256 `digest`. Send that value as `preview_digest` alongside `decision: "approve"` and the current `expected_version`. Approval saves this exact content. The sender checks it again before delivery; a changed recipient, subject, recommendation or rendered requirements needs fresh approval. SMTP retry and uncertain-delivery handling remain as described above. Account mode requires the preview digest. For existing local clients, omitting it binds approval to the current preview; direct legacy local tool calls without a saved approval remain supported.
+
+Local operation defaults to `AUTH_MODE=local`. To enable separate accounts, set `AUTH_MODE=accounts` in `.env`, run the migrations, and create each account from `backend/`:
+
+```powershell
+..\.venv-qa\Scripts\python.exe -m app.auth
+```
+
+Use your installed Python environment if its name differs. The command prompts for a username and a password of at least 12 characters. It stores a salted password hash. Sign in through the page; sessions expire after 24 hours by default, and signing out revokes the session. Account mode restricts runs, evidence, chat, revisions, history and preference profiles to their owner. Existing local runs keep their `local` owner and do not transfer to a new account. Mutating API requests in account mode require the session cookie and a matching `Origin` header.
+
+Default account limits are 20 new runs per day, 100 follow-up questions per day, 40 questions per run and 30 sign-in attempts per source IP in 15 minutes. The corresponding `AUTH_*` settings appear in `.env.example`. Use `AUTH_COOKIE_SECURE=true` when serving through HTTPS. The bundled Compose ports bind to loopback for local use; choose your own database credentials and HTTPS proxy before exposing a shared installation.
+
+The application container includes Python, Chromium and its Linux dependencies. The Compose overlay adds separate migration, API and worker services to the existing database, SearXNG and Mailpit services. From the repository root, with Docker running and `.env` present:
+
+```powershell
+docker compose -f compose.yaml -f compose.app.yaml config --quiet
+docker compose -f compose.yaml -f compose.app.yaml up -d --build
+docker compose -f compose.yaml -f compose.app.yaml exec api python -m app.auth
+docker compose -f compose.yaml -f compose.app.yaml ps
+```
+
+The Code agent's commands need Docker where the API runs, so in the containers it can write and edit files but not run them (it says the sandbox isn't available). Giving the API container the Docker socket would hand it control of the host, so the overlay doesn't. The Code agent's workspaces and the attached PDFs live in the `workspaces` and `documents` volumes, so they survive rebuilds; the Docs agent's embedding model is downloaded into the image when it's built. The overlay defaults to account mode. Set `AUTH_MODE=local` explicitly for the original single-operator workflow. Open [the application](http://127.0.0.1:8000) and [Mailpit](http://127.0.0.1:8025). Ollama runs on the host at `http://host.docker.internal:11434`; it must listen on an address reachable from containers and have `LLM_MODEL` available. Set `OLLAMA_HOST_DOCKER` to use another address. The overlay points SMTP at Mailpit; set `SMTP_HOST_DOCKER`, `SMTP_PORT` and the existing SMTP credential settings to use another server. It keeps `.env` out of the image.
+
+`GET /health` checks the database and configured model. `GET /ready` also requires a recent worker heartbeat and a working SearXNG JSON search response; it returns 503 when a dependency is unavailable. API container health uses `/ready`. Worker container health runs `python -m app.readiness --worker`, which checks the persisted heartbeat. Migrations must finish before either application service starts.
+
+For a container update, build the new image, back up Postgres, then run the same Compose startup command. The migration service applies pending migrations before API and worker startup. Do not use `down -v` when preserving stored research. The overlay configures local containers; it does not publish a site or provision an external host.
+
+Production adds `compose.prod.yaml` (Caddy serving HTTPS for `DOMAIN`; see [the environment template](../.env.example)) and runs a release tag, never a moving `main`. Tag a green commit on `main` with `git tag vX.Y.Z && git push origin vX.Y.Z`, then on the server run `git fetch --tags && git checkout vX.Y.Z && docker compose -f compose.yaml -f compose.app.yaml -f compose.prod.yaml up -d --build`. To roll back, run the same command with the previous tag (migrations only move forward, so back up Postgres before a release that adds one).
+
+Additional routes are `GET /api/v1/runs?q=...&limit=50&offset=0`, `POST /api/v1/runs/{id}/cancel` with `expected_version`, and `GET /api/v1/runs/{id}/stream?after_sequence=N`. Event clients can resume using `Last-Event-ID`. Authentication uses `GET /api/v1/auth/me`, `POST /api/v1/auth/login` and `POST /api/v1/auth/logout`.
