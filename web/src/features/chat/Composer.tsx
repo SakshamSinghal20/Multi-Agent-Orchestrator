@@ -3,8 +3,9 @@ import { KeyboardEvent, useLayoutEffect, useRef } from "react";
 import { AgentInfo } from "../../lib/api";
 import { AgentMark } from "../../components/marks";
 
-export default function Composer({ agents, agent, onAgent, draft, onDraft, busy, onSend, onStop, onAttach }: {
+export default function Composer({ agents, agent, showAgentPicker, onAgent, draft, onDraft, busy, onSend, onStop, onAttach }: {
   agents: AgentInfo[]; agent: string; onAgent: (id: string) => void; draft: string; onDraft: (text: string) => void;
+  showAgentPicker: boolean;
   busy: boolean; onSend: () => void; onStop: () => void; onAttach: (file: File) => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
@@ -28,7 +29,7 @@ export default function Composer({ agents, agent, onAgent, draft, onDraft, busy,
     <form className={`composer${busy ? " working" : ""}`} onSubmit={(e) => { e.preventDefault(); onSend(); }}>
       {/* A beam of light travels the border while a reply is being written (styles.css, "the working beam"). */}
       <span className="beam" aria-hidden="true"><span className="beam-ring" /></span>
-      <div className="agent-picker" role="radiogroup" aria-label="Agent">
+      {showAgentPicker && <div className="agent-picker" role="radiogroup" aria-label="Agent">
         {choices.map((a) => (
           <button key={a.id} type="button" role="radio" aria-checked={agent === a.id} title={a.description}
                   onClick={() => onAgent(a.id)}>
@@ -36,7 +37,7 @@ export default function Composer({ agents, agent, onAgent, draft, onDraft, busy,
             {a.label}
           </button>
         ))}
-      </div>
+      </div>}
       <div className="input-row">
         <button type="button" className="icon-button attach" aria-label="Attach a PDF or spreadsheet" title="Attach a PDF (for Docs) or a CSV or Excel file (for Data)"
                 onClick={() => picker.current?.click()}>

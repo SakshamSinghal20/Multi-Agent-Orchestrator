@@ -94,6 +94,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
 
   /** Opens a chat by moving to its address; the effect below then loads it. */
   function openChat(id: string | null) {
+    if (id === null && !chatId) loadChat(null);
     navigate(id ? `/chat/${id}` : "/chat");
   }
 
@@ -114,6 +115,10 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
 
   async function loadChat(id: string | null) {
     abort.current?.abort();
+    abort.current = null;
+    setLive(null);
+    setAgent("auto");
+    setDraft("");
     active.current = id;
     setActiveId(id);
     setMessages([]);
@@ -144,9 +149,10 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
   }
 
   /** The open chat's id, creating the chat first when this is a new one. */
-  async function ensureChat() {
+  async function ensureChat(signal?: AbortSignal) {
     if (active.current) return active.current;
     const chat = await api<ChatSummary>("/chats", json("POST", { project_id: projectId || null }));
+    signal?.throwIfAborted();
     active.current = chat.id;
     setActiveId(chat.id);
     setChats((list) => [chat, ...list]);
@@ -201,8 +207,9 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
     setLive({ agent: null, text: "", question: text });
     let started = false;
     try {
-      const chatId = await ensureChat();
+      const chatId = await ensureChat(controller.signal);
       await sendMessage(chatId, text, agent, (event) => {
+        if (abort.current !== controller) return;
         if (event.event === "start") {
           started = true;
           setMessages((list) => [...list, event.data.user_message]);
@@ -226,6 +233,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         }
       }, controller.signal);
     } catch (e) {
+      if (abort.current !== controller) return;
       if (controller.signal.aborted) {
         // Stopped: the server saves what arrived; show the same until the chat is next loaded.
         if (started && active.current) {
@@ -238,10 +246,12 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
         fail(e);
       }
     } finally {
-      setLive(null);
-      abort.current = null;
-      refreshChats();
-      if (active.current) refreshFiles(active.current);
+      if (abort.current === controller) {
+        setLive(null);
+        abort.current = null;
+        refreshChats();
+        if (active.current) refreshFiles(active.current);
+      }
     }
   }
 
@@ -288,6 +298,7 @@ export default function ChatScreen({ me, onSignedOut }: { me: Account; onSignedO
           <Composer
             agents={agents}
             agent={agent}
+            showAgentPicker={!live && messages.length === 0}
             onAgent={setAgent}
             draft={draft}
             onDraft={setDraft}
