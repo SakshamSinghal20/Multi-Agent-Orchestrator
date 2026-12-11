@@ -2,6 +2,8 @@
 # Caddy terminates HTTPS and fetches the certificate for $DOMAIN itself (its A record must point at this server).
 services:
   api:
+    logging: &journal  # to the host's journal, which keeps the lines when a deploy recreates the container
+      driver: journald
     environment:
       AUTH_COOKIE_SECURE: "true"  # always behind HTTPS here; not left to .env
       SANDBOX_BROKER_SOCKET: /run/orchestrator-sandbox/broker.sock
@@ -9,6 +11,7 @@ services:
     volumes:
       - /run/orchestrator-sandbox:/run/orchestrator-sandbox:ro
   worker:
+    logging: *journal
     environment:
       SANDBOX_BROKER_SOCKET: /run/orchestrator-sandbox/broker.sock
       WORKSPACES_DIR: /app/data/workspaces

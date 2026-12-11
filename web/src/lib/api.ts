@@ -24,6 +24,7 @@ export type Message = {
   activity: Step[] | null;
   run_id: string | null;  // a Deep mode run; its answer replaces the content when it ends
   report: { title: string; pages: number } | null;  // a Deep mode answer that came with a PDF report
+  error?: string | null;  // why a failed or broken reply stopped
   created_at: string;
 };
 export type ChatDetail = ChatSummary & { messages: Message[] };

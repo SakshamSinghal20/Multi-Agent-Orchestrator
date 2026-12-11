@@ -452,6 +452,9 @@ button { cursor: pointer; }
 .run-step-error { color: var(--danger); font-size: 13px; margin-top: 2px; }
 .run-details { margin-top: 10px; }
 .run-details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.run-timeline { margin: 8px 0 0; padding: 0; list-style: none; font-size: 13px; display: grid; gap: 4px; }
+.run-timeline time { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 8px; }
+.run-timeline .failed { color: var(--danger); }
 .run-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .run-actions button {
   border: 1px solid var(--line); border-radius: 9px; padding: 7px 14px; background: var(--surface); color: var(--ink);

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm import selectinload
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app import logs
 from app.config import settings
 from app.db import AuditEvent, Plan, Run, SessionLocal, Step, engine
 from app.runs import create_run, transition
@@ -31,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 WEB_DIR = ROOT / "research"  # the research page (deep mode), served at /research
 APP_DIR = ROOT / "web" / "dist"  # the React app, built by `npm run build` in web/
 
+logs.setup()
 app = FastAPI(title="Multi-Agent Task Orchestrator", version="0.1.0")
 app.add_middleware(AuthMiddleware)
 app.include_router(auth_router)
@@ -55,6 +57,7 @@ def get_db():
 @app.middleware("http")
 async def add_request_id(request: Request, call_next):
     request.state.request_id = f"req_{uuid.uuid4().hex[:16]}"
+    logs.request_id.set(request.state.request_id)
     response = await call_next(request)
     response.headers["X-Request-ID"] = request.state.request_id
     if request.url.path.startswith('/api/v1'):

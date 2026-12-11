@@ -55,9 +55,19 @@ def test_a_reply_that_breaks_mid_stream_is_saved_as_partial(people, model):
     assert got[-1][0] == "error" and "rate-limited" in got[-1][1]["error"]
     assert got[-1][1]["message"]["status"] == "partial" and got[-1][1]["message"]["content"] == "Half an ans"
 
-    model["script"] = [RuntimeError("boom")]
+    model["script"] = [RuntimeError("boom at db.internal:5432 key=sk-123")]
     failed = events(alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "Again"}))[-1][1]
-    assert failed["message"]["status"] == "failed" and failed["error"] == "The assistant couldn't reply. Try again."
+    reason = "The assistant couldn't reply (RuntimeError). Try again."  # the kind of failure, never its message
+    assert failed["message"]["status"] == "failed" and failed["error"] == failed["message"]["error"] == reason
+    saved = alice.get(f"/api/v1/chats/{chat['id']}").json()["messages"]
+    assert [m["error"] for m in saved if m["role"] == "assistant"] == [got[-1][1]["error"], reason]  # kept for a reload
+    ReadTimeout = type("ReadTimeout", (Exception,), {})
+    model["script"] = [ReadTimeout("read timed out")]
+    timed_out = events(alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "Slow"}))[-1][1]
+    assert timed_out["error"] == "The model took too long to answer. Try again."
+    model["script"] = [type("ConnectError", (Exception,), {})("[Errno 61] Connection refused")]
+    unreachable = events(alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "Hello?"}))[-1][1]
+    assert unreachable["error"] == "The assistant couldn't reach the model provider. Try again in a minute."
     model["script"] = ["ok"]
     alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "Once more"})
     assert "" not in [m.content for m in model["messages"]]  # an empty failed reply isn't sent as history

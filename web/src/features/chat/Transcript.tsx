@@ -147,8 +147,8 @@ function AssistantTurn({ chatId, message, live, error, onRunFinished }: {
           </a>
         </div>
       )}
-      {message?.status === "partial" && !message.run_id && <p className="turn-note">{error ?? "Stopped before the reply finished."}</p>}
-      {message?.status === "failed" && !message.run_id && <p className="turn-note failed">{error ?? "This reply failed. Send the message again."}</p>}
+      {message?.status === "partial" && !message.run_id && <p className="turn-note">{error ?? message.error ?? "Stopped before the reply finished."}</p>}
+      {message?.status === "failed" && !message.run_id && <p className="turn-note failed">{error ?? message.error ?? "This reply failed. Send the message again."}</p>}
     </article>
   );
 }

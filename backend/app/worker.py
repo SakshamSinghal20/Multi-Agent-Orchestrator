@@ -137,7 +137,8 @@ class Worker:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+    from app import logs
+    logs.setup()
     with open_checkpointer() as checkpointer:
         checkpointer.setup()  # creates/updates LangGraph's checkpoint tables; idempotent
         sync_registry()

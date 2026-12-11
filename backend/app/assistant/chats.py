@@ -58,7 +58,7 @@ def message_out(message):
     return {"id": str(message.id), "role": message.role, "content": message.content, "agent": message.agent,
             "model": message.model, "status": message.status, "sources": message.sources,
             "activity": message.activity, "run_id": str(message.run_id) if message.run_id else None, "report": message.report,
-            "created_at": message.created_at.isoformat()}
+            "error": message.error, "created_at": message.created_at.isoformat()}
 
 
 def owned(db, chat_id, lock=False):
@@ -139,7 +139,12 @@ def failure_text(exc):
     text = str(exc).lower()
     if "rate" in text and "limit" in text or "429" in text:
         return "The model is rate-limited right now. Try again in a minute."
-    return "The assistant couldn't reply. Try again."
+    kind = type(exc).__name__  # the class only: an exception's message can carry hosts, paths or keys
+    if "Timeout" in kind or "timed out" in text:
+        return "The model took too long to answer. Try again."
+    if "Connect" in kind:  # ConnectError, ConnectionError, APIConnectionError
+        return "The assistant couldn't reach the model provider. Try again in a minute."
+    return f"The assistant couldn't reply ({kind}). Try again."
 
 
 @router.post("/chats/{chat_id}/messages")
@@ -164,6 +169,7 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
 
     def events():
         parts, model, sources, activity, run_id, status, error = [], None, None, [], None, "streaming", None
+        message_id = uuid.uuid4()  # known before the reply is saved, so the log line can name it
         yield sse("start", {"agent": agent, "user_message": user_out})
         try:
             for item in registry.AGENTS[agent].reply(past + shared, body.content, chat_id):
@@ -181,15 +187,15 @@ def send_message(chat_id: uuid.UUID, body: SendIn):
                 yield sse("token", {"text": text})
             status = "running" if run_id else "complete"
         except Exception as exc:
-            log.exception("reply failed in chat %s", chat_id)
+            log.exception("reply failed in chat %s", chat_id, extra={"chat_id": str(chat_id), "message_id": str(message_id)})
             status, error = ("partial" if parts else "failed"), failure_text(exc)
         finally:
             if status == "streaming":  # the reader left (Stop, closed tab) mid-reply
                 status = "partial" if parts else "failed"
             with SessionLocal() as db:
-                saved = ChatMessage(chat_id=chat_id, role="assistant", content="".join(parts), agent=agent,
+                saved = ChatMessage(id=message_id, chat_id=chat_id, role="assistant", content="".join(parts), agent=agent,
                                     model=model, status=status, sources=sources,
-                                    activity=activity or None, run_id=run_id)
+                                    activity=activity or None, run_id=run_id, error=error)
                 db.add(saved)
                 db.execute(Chat.__table__.update().where(Chat.id == chat_id).values(updated_at=func.now()))
                 db.commit()

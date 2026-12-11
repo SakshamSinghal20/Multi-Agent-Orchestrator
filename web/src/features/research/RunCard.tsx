@@ -2,6 +2,7 @@
 // worker runs it. It polls the run until it ends, then asks the chat to reload so the answer appears under it.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { EmailPreview, PlanInfo, PlanStepInfo, RunInfo, RunStatus, api, json } from "../../lib/api";
+import { RunEvent, timelineLines } from "./timeline";
 
 const FINISHED: RunStatus[] = ["COMPLETED", "PLANNING_FAILED", "EXECUTION_FAILED", "REJECTED", "ABORTED"];
 const HAS_PLAN: RunStatus[] = ["PLAN_READY", "EXECUTING", "AWAITING_APPROVAL", "COMPLETED", "EXECUTION_FAILED",
@@ -24,6 +25,32 @@ function headline(run: RunInfo, plan: PlanInfo | null) {
     AWAITING_APPROVAL: "Waiting for your approval", COMPLETED: "Done", PLANNING_FAILED: "Couldn't make a plan",
     EXECUTION_FAILED: "A step failed", REJECTED: "Rejected", ABORTED: "Stopped",
   }[run.status];
+}
+
+/** The run's audit trail: every decision, step attempt and failure, with times. Loaded when opened, and again
+ * whenever the run changes while it's open. */
+function Timeline({ runId, version, steps }: { runId: string; version: number; steps: PlanStepInfo[] }) {
+  const [open, setOpen] = useState(false);
+  const [events, setEvents] = useState<RunEvent[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    api<RunEvent[]>(`/runs/${runId}/events`)
+      .then((next) => { if (live) { setEvents(next); setFailed(false); } })
+      .catch(() => live && setFailed(true));
+    return () => { live = false; };
+  }, [open, runId, version]);
+  const lines = events ? timelineLines(events, steps, (t) => TOOLS[t] ?? t) : [];
+  return (
+    <details className="run-details" onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>Timeline</summary>
+      {failed ? <p className="run-note failed">Couldn't load the timeline.</p>
+        : !events ? <p className="run-note">Loading…</p>
+        : <ol className="run-timeline">{lines.map((l) => (
+            <li key={l.sequence} className={l.failed ? "failed" : undefined}><time>{l.time}</time>{l.text}</li>))}</ol>}
+    </details>
+  );
 }
 
 /** A completed step's result in a sentence or two, when it has prose to show. */
@@ -183,6 +210,7 @@ export default function RunCard({ runId, waiting, onFinished }: {
         <p className="run-note">This runs in the background, so you can leave the chat and come back.</p>
       )}
       {problem && <p className="run-note failed" role="alert">{problem}</p>}
+      <Timeline runId={run.id} version={run.state_version} steps={steps} />
     </section>
   );
 }
