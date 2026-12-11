@@ -40,15 +40,15 @@ def test_search_streams_status_sources_and_saves_the_citations(people, model, we
     chat = alice.post("/api/v1/chats").json()
     got = events(alice.post(f"/api/v1/chats/{chat['id']}/messages", json={"content": "launch price"}))
     assert [name for name, _ in got] == ["start", "status", "status", "sources", "token", "done"]
-    assert got[0][1]["agent"] == "search" and web_results["searched"] == ["q one"]  # the model wrote the query
-    assert "Conversation so far:\n(none)\n\nNew message:\nlaunch price" in model["asked"][-1]
-    assert got[1][1]["text"] == "Searching the web for “q one”"
+    assert got[0][1]["agent"] == "search" and web_results["searched"] == ["launch price"]
+    assert all("Conversation so far:" not in request for request in model["asked"])
+    assert got[1][1]["text"] == "Searching the web for “launch price”"
     sources = got[3][1]["sources"]
-    assert len(sources) == search_agent.SEARCH_RESULTS and sources[0] == {"title": "q one 0", "url": "https://example.com/same"}
+    assert len(sources) == search_agent.SEARCH_RESULTS and sources[0] == {"title": "launch price 0", "url": "https://example.com/same"}
     question = model["messages"][-1].content
-    assert question.startswith("Web sources:\n\n[1] q one 0\nhttps://example.com/same\nsnippet q one 0\n")
+    assert question.startswith("Web sources:\n\n[1] launch price 0\nhttps://example.com/same\nsnippet launch price 0\n")
     assert "the launch price is 999 dollars" in question and "Question: launch price" in question
-    assert "[2] q one 1\nhttps://example.com/e1\nsnippet q one 1\n\n[3]" in question  # a failed read keeps the snippet
+    assert "[2] launch price 1\nhttps://example.com/e1\nsnippet launch price 1\n\n[3]" in question  # a failed read keeps the snippet
     saved = alice.get(f"/api/v1/chats/{chat['id']}").json()["messages"][-1]
     assert saved["sources"] == sources and saved["agent"] == "search" and saved["status"] == "complete"
 
@@ -97,3 +97,11 @@ def test_a_slow_page_keeps_its_snippet(monkeypatch):
         search_agent.read_sources(sources, ["query"], pool)
         release.set()
     assert sources[0]["text"] == "snippet"
+
+
+def test_empty_search_does_not_wait_for_a_model_answer(monkeypatch):
+    monkeypatch.setattr(search_agent, "search_queries", lambda *_: ["no matches"])
+    monkeypatch.setattr(search_agent.web, "search", lambda *_: [])
+    monkeypatch.setattr(search_agent, "stream_chain", lambda *_: pytest.fail("No sources to summarize"))
+    got = list(search_agent.reply([], "no matches"))
+    assert "couldn't find" in got[-1]

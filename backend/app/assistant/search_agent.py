@@ -20,8 +20,9 @@ from app.stores import fetch_http
 log = logging.getLogger(__name__)
 SEARCH_RESULTS = 6  # sources per answer, numbered [1]..[6]
 READ_PAGES = 3  # the top results are read past their snippet
-PAGE_CHARS = 1500
-READ_SECONDS = 8  # a slow page falls back to its snippet rather than holding up the answer
+PAGE_CHARS = 900
+SEARCH_SECONDS = 10
+READ_SECONDS = 3  # a slow page falls back to its snippet rather than holding up the answer
 SEARCH_HISTORY_CHARS = 4000  # sources take most of the token budget
 
 
@@ -30,18 +31,19 @@ class SearchQueries(BaseModel):
 
 
 def search_queries(history, content):
-    """The model writes one or two queries, resolving "it" and "that one" from the conversation. A question searched
-    as typed brings back noise ("who won…" matched a page on the South Korean won), so this runs for first messages
-    too. If the call fails the message itself is searched."""
+    """Use the message directly unless conversation context is needed to rewrite it."""
+    direct = " ".join(content.split())[:200]
+    if not history and len(content) <= 200:
+        return [direct]
     turns = "\n".join(f"{'User' if isinstance(m, HumanMessage) else 'Assistant'}: {m.content[:500]}"
                       for m in history[-4:])
     try:
         made = ask_llm(SearchQueries, prompt("search_queries").replace("{today}", today()),
                        f"Conversation so far:\n{turns or '(none)'}\n\nNew message:\n{content}")
-        return [q.strip()[:200] for q in made.queries if q.strip()][:2] or [content[:200]]
+        return [q.strip()[:200] for q in made.queries if q.strip()][:2] or [direct]
     except Exception:
         log.exception("writing search queries failed; searching the message")
-        return [content[:200]]
+        return [direct]
 
 
 def read_page(url):
@@ -53,9 +55,10 @@ def find_sources(queries, pool):
     """Results from each query in turn, without repeats. An error from some queries is survivable; from all of them
     it means the search service is down."""
     futures = [pool.submit(web.search, q, SEARCH_RESULTS) for q in queries]
-    lists = [f.result() for f in futures if not f.exception()]
+    done, _ = wait(futures, timeout=SEARCH_SECONDS)
+    lists = [f.result() for f in futures if f in done and not f.exception()]
     if not lists:
-        log.error("web search failed: %s", futures[0].exception())
+        log.error("web search returned no successful response within %s seconds", SEARCH_SECONDS)
         raise ReplyError("Web search isn't available right now. Try again in a minute, or ask the Chat agent.")
     sources, seen = [], set()
     for hit in chain.from_iterable(zip_longest(*lists)):
@@ -88,7 +91,10 @@ def reply(history, content, chat_id=None):
     finally:
         pool.shutdown(wait=False, cancel_futures=True)  # a page still loading is abandoned, not waited for
     yield Event("sources", {"sources": [{"title": s["title"], "url": s["url"]} for s in sources]})
+    if not sources:
+        yield "I couldn't find any web sources for that query. Try a more specific name or different wording."
+        return
     numbered = "\n\n".join(f"[{n}] {s['title']}\n{s['url']}\n{s['text']}" for n, s in enumerate(sources, 1))
-    question = f"Web sources:\n\n{numbered or '(The search found nothing.)'}\n\nQuestion: {content}"
+    question = f"Web sources:\n\n{numbered}\n\nQuestion: {content}"
     system = prompt("search").replace("{today}", today())
     yield from stream_chain([SystemMessage(system), *recent(history, SEARCH_HISTORY_CHARS), HumanMessage(question)])
