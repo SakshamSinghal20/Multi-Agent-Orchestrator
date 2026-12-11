@@ -16,16 +16,20 @@ outgoing:
   request_timeout: 10.0
   max_request_timeout: 15.0
 engines:
-  # Bing answers a datacenter IP with unrelated multilingual pages instead of an error, so it's off.
+  # Chosen for what answers from the production server's datacenter IP (Dec 2026). Bing returns unrelated
+  # multilingual pages; DuckDuckGo times out, holding every search for the full request_timeout; Google CSE
+  # flags "unusual traffic". Yahoo and Yandex answer in about a second; Brave recovers from its rate limits.
   - name: bing
     disabled: true
   - name: duckduckgo
+    disabled: true
+  - name: google cse
+    disabled: true
+  - name: yahoo
+    disabled: false
+  - name: yandex
     disabled: false
   - name: brave
     disabled: false
   - name: wikipedia
-    disabled: false
-  - name: mojeek
-    disabled: false
-  - name: startpage
     disabled: false

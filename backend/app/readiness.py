@@ -29,8 +29,8 @@ def readiness():
     except Exception:
         pass
     try:
-        response = httpx.get(settings.searxng_url.rstrip('/') + '/search', params={'q':'readiness', 'format':'json'}, timeout=3)
-        checks['search'] = response.status_code == 200 and isinstance(response.json().get('results'), list)
+        # SearXNG's own liveness URL: a real search here ran every engine on each 30 s health check and got us rate-limited.
+        checks['search'] = httpx.get(settings.searxng_url.rstrip('/') + '/healthz', timeout=3).status_code == 200
     except Exception:
         pass
     from app.main import model_available
