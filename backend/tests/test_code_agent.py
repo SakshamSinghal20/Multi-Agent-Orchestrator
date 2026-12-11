@@ -23,7 +23,10 @@ def workspace():
 def test_tools_report_errors_to_the_model(workspace):
     workspace.write("a.py", "x = 1\nx = 1\ny = 2\n")
     result, step = code_agent.run_tool(workspace, "edit_file", {"path": "a.py", "old": "x = 1", "new": "x = 3"})
-    assert result == "Error: `old` occurs 2 times in the file; it must occur exactly once" and not step["ok"]
+    assert result == "Error: `old` occurs 2 times in the file; it must occur exactly once. The file holds:\nx = 1\nx = 1\ny = 2\n"
+    assert not step["ok"] and step["detail"] == "`old` occurs 2 times in the file; it must occur exactly once"
+    result, step = code_agent.run_tool(workspace, "edit_file", {"path": "a.py", "old": "\ty = 2", "new": "y = 4"})
+    assert result.startswith("Error: `old` occurs 0 times") and result.endswith("The file holds:\nx = 1\nx = 1\ny = 2\n")
     assert code_agent.run_tool(workspace, "edit_file", {"path": "a.py", "old": "y = 2", "new": "y = 5"})[0] == "Edited a.py."
     assert workspace.read("a.py") == b"x = 1\nx = 1\ny = 5\n"
     assert code_agent.run_tool(workspace, "read_file", {"path": "../secret"})[0].startswith("Error: not a workspace path")

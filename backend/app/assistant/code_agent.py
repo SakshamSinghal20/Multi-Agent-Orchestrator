@@ -76,6 +76,10 @@ def run_command(command: str):
 TOOLS = [list_files, read_file, write_file, edit_file, delete_file, run_command]
 
 
+def clip(text: str) -> str:
+    return text if len(text) <= READ_CHARS else f"{text[:READ_CHARS]}\n… ({len(text) - READ_CHARS} more characters)"
+
+
 def run_tool(workspace: Workspace, name: str, args: dict) -> tuple[str, dict]:
     """Runs one tool call. Returns what the model is told and the step the user sees. A failure is reported to the
     model, which can fix its call, rather than raised."""
@@ -87,8 +91,7 @@ def run_tool(workspace: Workspace, name: str, args: dict) -> tuple[str, dict]:
             result = "\n".join(f"{f['path']} ({f['size']} bytes)" for f in files) or "The workspace is empty."
             step["detail"] = f"{len(files)} files"
         elif name == "read_file":
-            text = workspace.read(args["path"]).decode("utf-8", errors="replace")
-            result = text if len(text) <= READ_CHARS else f"{text[:READ_CHARS]}\n… ({len(text) - READ_CHARS} more characters)"
+            result = clip(workspace.read(args["path"]).decode("utf-8", errors="replace"))
         elif name == "write_file":
             workspace.write(args["path"], args["content"])
             lines = args["content"].count("\n") + 1
@@ -97,7 +100,11 @@ def run_tool(workspace: Workspace, name: str, args: dict) -> tuple[str, dict]:
             text = workspace.read(args["path"]).decode("utf-8")
             found = text.count(args["old"]) if args["old"] else 0
             if found != 1:
-                raise ValueError(f"`old` occurs {found} times in the file; it must occur exactly once")
+                # The model quotes `old` from memory (reply() drops its earlier writes from its context), and tabs
+                # versus spaces is enough to miss. Showing it the file saves a read_file round before it tries again.
+                problem = f"`old` occurs {found} times in the file; it must occur exactly once"
+                step.update(ok=False, detail=problem)
+                return f"Error: {problem}. The file holds:\n{clip(text)}", step
             workspace.write(args["path"], text.replace(args["old"], args["new"], 1))
             result = f"Edited {clean_path(args['path'])}."
         elif name == "delete_file":
