@@ -9,8 +9,8 @@ Every number below comes from **gpt-oss-120b on Groq's free tier, with no fallba
 | [Data](data.md) | 40 table questions (30 answerable, 10 to decline) | **95%** (answerable: 100%) | 84–99% | BIRD text-to-SQL: best system 81.7%, humans 93.0% | 0.95 s / 1.40 s | 803 |
 | [Docs](docs.md) | 40 questions over 3 real PDFs (82 pages) | **85%** | 71–93% | CRAG: straightforward RAG 44%, best industry RAG 63% | 1.27 s / 5.02 s (first word 1.08 s) | 2,180 |
 | [Chat](chat.md) | 60 MMLU-Pro questions | **71.7%** | 59–82% | gpt-oss-120b self-reported 90%; frontier 91–92% | 1.74 s / 4.96 s (first word 1.41 s) | 1,105 |
-| Search | 60 SimpleQA questions | *running* | | GPT-4o search 90%, Perplexity Sonar Pro ~86%, gpt-oss-120b with no web 16.8% | | |
-| Code | 30 HumanEval+ problems | *running* | | HumanEval+ leaders ~87–93% | | |
+| Search | 60 SimpleQA questions | **63.3%** | 51–74% | GPT-4o search 90%, Perplexity Sonar Pro ~86%, gpt-oss-120b with no web 16.8% | 3.62 s / 5.41 s | 1,515 |
+| Code | 30 HumanEval+ problems | **90%** | 74–97% | HumanEval+ leaders ~87–93% | 4.94 s / 39.8 s | 7,319 |
 | Deep | 15 FRAMES questions | *running* | | Gemini-1.5-Pro with multi-step retrieval 66% | | |
 | Shopping | 7 of 18 shopping goals | *running* | | no public equivalent | | |
 
@@ -23,6 +23,8 @@ Every number below comes from **gpt-oss-120b on Groq's free tier, with no fallba
 | Docs | Retrieval found the right page (recall@6) | 92.5% |
 | Docs | Answer cited the right page | 82.5% |
 | Chat | 120b only vs mixed with the backup gpt-oss-20b | **71.7% vs 65.0%**; the mixed run also had 3 empty replies |
+| Search | Declined because its sources lacked the fact (graded "not attempted") | 7 / 60; 2 of these were graded again after the grading call failed (12 Dec run) |
+| Code | Model returned malformed tool-call JSON | 2 / 30; one had already written a passing solution (12 Dec run) |
 
 ## Why we're below the industry figures
 1. **Free-tier limits shape the design.** At 8,000 tokens a minute and 200,000 a day, we keep contexts small: 6 document passages, 3 web pages of 1,500 characters each, and short reasoning. Industry systems use 10–50× more context per answer.
